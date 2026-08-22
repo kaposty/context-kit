@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.6.3 (2026-08-23)
+
+- **The briefing digest read two clocks as one.** A transcript stamp is UTC, while git output,
+  file modification times and the hook log are local. The digest printed both side by side and
+  COMPARED them in four further places, all the while stripping the zone instead of converting
+  it. Measured 2026-08-22 under CEST: a window header reading `to 14:00` stood directly above a
+  commit list running to `15:51`, the same moment two hours apart. That much is only confusing.
+  The reason it is a defect is the line underneath: the carrier called the session ledger
+  current while a quarter of an hour of entries had already landed after it was written,
+  because the offset moves the UNSAVED count in the direction that HIDES unsaved reasoning,
+  which is the one number the briefing exists to raise. The window filter, the git filter and
+  the hook filter carried the same error. The conversion now happens once, on the way in, so
+  all five sites agree; correcting the display sites instead would have fixed the header and
+  left the four comparisons broken. Per stamp rather than by one offset, so a window that spans
+  a summer time change stays honest.
+- **Four test fixtures stamped local time and labelled it `Z`.** They round-tripped for exactly
+  as long as the subject stripped the zone, so they could never have caught the defect above: a
+  fixture that lies in the same direction as the bug is not a test. They now emit real UTC, and
+  the new assertion forces a zone instead of reading the machine's, because none of this is
+  visible in UTC and the suite has to fail in Reykjavik too.
+
 ## 1.6.2 (2026-08-19)
 
 - **Documentation that 1.6.0 and 1.6.1 had just made false.** Next to the backup step the

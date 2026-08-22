@@ -1140,7 +1140,11 @@ python3 - "$PROBE" <<'PY'
 import json, os, sys, datetime
 probe = sys.argv[1]
 proj = os.path.join(probe, "proj")
-now = datetime.datetime.now()
+# UTC, because that is what a real transcript carries. All four fixtures here used to stamp
+# LOCAL time and label it Z, which round-tripped only for as long as the subject stripped the
+# zone instead of converting it: a fixture that lies in the same direction as the defect can
+# never see it.
+now = datetime.datetime.now(datetime.timezone.utc)
 def ts(mins):
     return (now - datetime.timedelta(minutes=mins)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 rows = [
@@ -1176,6 +1180,53 @@ case "$BRIEF_OUT" in *"check the QQ-PROBE-9931 path"*) ;; *) BRIEF_PROBLEMS="$BR
                              || bad "the briefing digest missed its own probe" "$BRIEF_PROBLEMS"
 
 # ---------------------------------------------------------------------------
+echo "brief: transcript time and machine time are read on one clock"
+# Transcript stamps are UTC, git output, file mtimes and the hook log are local. The digest
+# prints both in one report and COMPARES them in four further places, and until 1.6.3 it
+# stripped the zone instead of converting it. Measured 2026-08-22 under CEST: a window header
+# reading "to 14:00" stood directly above a commit list running to 15:51, the same moment two
+# hours apart, and the carrier reported "current" while a quarter hour of entries had landed
+# after the write. The offset is FORCED here instead of taken from the machine, because the
+# defect is invisible in UTC and this suite has to fail in Reykjavik as well. January and a
+# zone without summer time, so the expected wall clock can be written down rather than be
+# computed by the same arithmetic the subject uses.
+TZLAB="$TMP/brief-tz"
+mkdir -p "$TZLAB/proj" "$TZLAB/cfg/projects/synthetic"
+python3 - "$TZLAB" <<'PY'
+import json, os, sys, datetime
+lab = sys.argv[1]
+proj = os.path.join(lab, "proj")
+rows = [
+    {"type": "user", "timestamp": "2026-01-15T02:00:00.000Z", "cwd": proj,
+     "message": {"role": "user", "content": "TZ-PROBE-4417 the earlier one"}},
+    {"type": "user", "timestamp": "2026-01-15T03:30:00.000Z", "cwd": proj,
+     "message": {"role": "user", "content": "TZ-PROBE-4417 the newest one"}},
+]
+with open(os.path.join(lab, "cfg/projects/synthetic/s.jsonl"), "w", encoding="utf-8") as fh:
+    for r in rows:
+        fh.write(json.dumps(r) + "\n")
+# The ledger is stamped BETWEEN the two entries, so one clock owes an UNSAVED count of 1 and
+# two clocks report "current". Epoch from an explicit UTC instant, so the fixture does not
+# depend on the zone the suite happens to run under.
+led = os.path.join(proj, ".claude", "session-ledger.md")
+os.makedirs(os.path.dirname(led), exist_ok=True)
+open(led, "w", encoding="utf-8").write("## TASK\nprobe\n")
+mid = datetime.datetime(2026, 1, 15, 2, 30, tzinfo=datetime.timezone.utc).timestamp()
+os.utime(led, (mid, mid))
+PY
+TZ_OUT="$(cd "$TZLAB/proj" && TZ=Asia/Tokyo CLAUDE_CONFIG_DIR="$TZLAB/cfg" \
+          bash "$KIT/tools/brief-digest.sh" 2>&1)"
+TZ_PROBLEMS=""
+# 03:30 UTC is 12:30 in Tokyo. A header that says 03:30 has printed UTC and called it local.
+case "$TZ_OUT" in *"to 2026-01-15 12:30"*) ;; *) TZ_PROBLEMS="$TZ_PROBLEMS,window-header-still-utc" ;; esac
+# One entry landed after the ledger was written, and the digest has to see it.
+case "$TZ_OUT" in *"session-ledger.md written"*"UNSAVED: 1 entries"*) ;;
+                  *) TZ_PROBLEMS="$TZ_PROBLEMS,unsaved-work-swallowed-by-the-offset" ;; esac
+[ -z "$TZ_PROBLEMS" ] && TZ_PROBLEMS="OK"
+[ "$TZ_PROBLEMS" = "OK" ] && ok "transcript stamps are converted, not stripped, before they meet local time" \
+                          || bad "the digest reads two clocks as one" "$TZ_PROBLEMS"
+
+# ---------------------------------------------------------------------------
 echo "brief: the character budget is a post-condition, like the renderer's"
 # Same class of defect as the renderer's budget, and the same reason it matters: this digest
 # is read inside a working session, so every character it spends is a character the work
@@ -1192,7 +1243,7 @@ python3 - "$BUSY" <<'PY'
 import json, os, sys, datetime
 busy = sys.argv[1]
 proj = os.path.join(busy, "proj")
-now = datetime.datetime.now()
+now = datetime.datetime.now(datetime.timezone.utc)
 def ts(mins):
     return (now - datetime.timedelta(minutes=mins)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 rows = []
@@ -1278,7 +1329,7 @@ python3 - "$SHARED" <<'PY'
 import json, os, sys, datetime
 root = sys.argv[1]
 proj = os.path.join(root, "proj")
-now = datetime.datetime.now()
+now = datetime.datetime.now(datetime.timezone.utc)
 def rec(sid, i, who, text):
     t = (now - datetime.timedelta(minutes=90 - i)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
     return json.dumps({"type": who, "timestamp": t, "cwd": proj, "sessionId": sid,
@@ -1327,7 +1378,7 @@ python3 - "$RETRY" <<'PY'
 import json, os, sys, datetime
 retry = sys.argv[1]
 proj = os.path.join(retry, "proj")
-now = datetime.datetime.now()
+now = datetime.datetime.now(datetime.timezone.utc)
 def ts(mins):
     return (now - datetime.timedelta(minutes=mins)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 rows = [{"type": "user", "timestamp": ts(600), "cwd": proj,

@@ -1,5 +1,5 @@
 # context-kit manifest, written by sync.sh. Do not edit by hand.
-# fingerprint 0dc2152577102b77  files 15
+# fingerprint 9bc04eefb3619aea  files 15
 d8c4667e244c86f777cacd8e08098be2cc2777272cd65071fd726d652604c023  commands/brief.md
 6fc27ab64c8f10a33be1d2e130b34c87427874038bf4c145d74db3265cca23cd  commands/checkpoint.md
 e3c1bc4eeebed4a76c90274666dac03d53e871a4b81c51e5434d90d44eb53929  commands/prove.md
@@ -13,5 +13,5 @@ de32df5695df557d99f0cd18e3ce74b9a6180f9f556dc7b860220880ab4955ce  hooks/session-
 7e03bd3460cd103d017cb06d3db6007ea3f001cea6b267b4450179874ad80216  skills/brief/SKILL.md
 dc406a23947703d16736bbdd947fa3e6b2066322c6922a90f8ce0c48f42bb91f  skills/checkpoint/SKILL.md
 7a08ea6aa7aa30318f62431f979808d60a3f728f947aa82aa18f59946c12bb15  skills/session-ledger/SKILL.md
-e619f77b9f1703f97b1daa29ab22b3a1623cf83ed83376a7c04cc32be1a49c4a  tools/brief-digest.sh
+0715892e0861a578715173ac3a96582b6112a6b1ac868034343d97b8a6c77aae  tools/brief-digest.sh
 0595b1a03753026dfb662fff554d042b1498c840fcba9ae941a302934e393d4b  tools/effect-probe.sh

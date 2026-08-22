@@ -204,7 +204,28 @@ for i, f in enumerate(files):
         break
     entries.extend(parse(f, max_entries - len(entries)))
     files_read += 1
+# Transcript stamps are UTC ("...Z"), while git output, file mtimes and the hook log are all
+# local. The two meet in five places below: the window filter, the carrier's UNSAVED count,
+# the git filter, the hook filter and the printed header. Until 1.6.3 the zone was stripped
+# instead of converted, so every one of the five was wrong by the offset. Measured 2026-08-22
+# under CEST: a header reading "to 14:00" stood above a commit list running to 15:51, the same
+# moment two hours apart, and the carrier called the ledger current while a quarter hour of
+# entries had landed after the write, which is the direction that HIDES unsaved work rather
+# than inventing it. Normalising here, on the way in, repairs all five; converting at the
+# display sites would have repaired the header and left the four comparisons broken. Per
+# stamp and not by one offset, so a window that spans a summer time change stays honest.
+def to_local(s):
+    try:
+        d = datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+    except Exception:
+        return s
+    if d.tzinfo is None:
+        return s
+    return d.astimezone().replace(tzinfo=None).isoformat()
+
 entries = [e for e in entries if e.get("timestamp")]
+for e in entries:
+    e["timestamp"] = to_local(e["timestamp"])
 entries.sort(key=lambda e: e["timestamp"])
 bounds = []
 if skipped_old:
