@@ -494,12 +494,18 @@ OUT="$(cd "$LAB7" && echo '{"source":"startup","session_id":"S1"}' \
 PROTO_LEN="$(_silent_json "$OUT" SessionStart)"
 [ "${PROTO_LEN:-0}" -gt 0 ] && ok "prime delivers a suppressed SessionStart result" \
                             || bad "prime output is not a suppressed JSON result" "the protocol lands in the transcript"
-# 800, raised from 700 on 2026-08-17 and only for a fact the session cannot derive: the
-# checkpoint marker is per session, so its filename carries an id that only the harness
-# knows, and a marker nobody can name is a marker nobody writes. Everything else in this
-# block is still under the old figure. Raise it again only for something equally unavoidable.
-{ [ "${PROTO_LEN:-0}" -gt 0 ] && [ "$PROTO_LEN" -le 800 ]; } \
-  && ok "the primed protocol stays under 800 characters ($PROTO_LEN)" \
+# 880, raised from 800 on 2026-08-24, and again only for a fact the session cannot derive.
+# 700 -> 800 bought the checkpoint marker: it is per session, so its filename carries an id
+# that only the harness knows, and a marker nobody can name is a marker nobody writes.
+# 800 -> 880 buys the refused write. This block instructs an append on every event, and the
+# harness can refuse that append while a plan is in flight, with a message that names no
+# cause at all ("Permission to use Write has been denied"). Measured across two projects on
+# 2026-08-24: the model read the refusal as a rule about the path and went hunting, four
+# routes to disk in one turn, then a question to a sleeping user, while the events it was
+# holding went nowhere. Nothing in the session can derive this. Raise it again only for
+# something equally unavoidable.
+{ [ "${PROTO_LEN:-0}" -gt 0 ] && [ "$PROTO_LEN" -le 880 ]; } \
+  && ok "the primed protocol stays under 880 characters ($PROTO_LEN)" \
   || bad "primed protocol too fat or unreadable" "$PROTO_LEN characters at every session start"
 
 printf '# Session Ledger\n\n## TASK\nX\n\n## DROPPED\n- PATH-A dropped: "quoted" and \\ escaped\n' \
@@ -1981,6 +1987,10 @@ bad = []
 # Every .claude/<dir> a delivered command or skill reaches into has to exist AND hold files
 # after the recipe ran, or the recipe hands the reader a broken install. The trailing class
 # is deliberately wide: a path can appear as .claude/tools/x, "\.claude/tools" or bare.
+# The leading class is NOT wide, and that is a correction: a path anchored at the home
+# directory or at the root is a different directory that happens to share the name, and
+# the derived set swallowed it. Naming ~/.claude/plans, which the harness owns and no
+# install recipe may create, put the recipe in the red for a sentence that was right.
 wanted = set()
 for sub in ("commands", "skills"):
     base = os.path.join(kit, sub)
@@ -1989,7 +1999,7 @@ for sub in ("commands", "skills"):
             if not f.endswith(".md"):
                 continue
             text = open(os.path.join(root, f), encoding="utf-8").read()
-            wanted |= set(re.findall(r'\.claude/([a-z][a-z0-9-]*)(?:[/"\s]|$)', text))
+            wanted |= set(re.findall(r'(?<![~/])\.claude/([a-z][a-z0-9-]*)(?:[/"\s]|$)', text))
 for d in sorted(wanted):
     p = os.path.join(lab, ".claude", d)
     if not os.path.isdir(p):
@@ -2873,6 +2883,60 @@ PY
 )"
 [ "$META" = "OK" ] && ok "every captured checker proves it ran, instead of proving nothing" \
                    || bad "an assertion can pass without measuring" "$META"
+
+# ---------------------------------------------------------------------------
+echo "hooks: the protocol says what to do when the harness refuses the write"
+# REPORTED FROM THE FIELD ON 2026-08-24, from two projects at once. While a plan is in
+# flight the harness refuses Write and Edit with "Permission to use Write has been denied"
+# and names no cause, and the session ledger is refused with everything else: three times
+# on it alone (2026-08-22 02:02, 2026-08-22 18:37, 2026-08-24 00:09). A model that is told
+# to append on every event, and never told that the write can come back refused, goes
+# looking for a second route to disk instead: four routes in one turn, then a question to
+# a sleeping user. The protocol has to name the refusal, or the instruction it carries is
+# the thing that starts the hunt.
+LAB_PM="$TMP/labpm"; mkdir -p "$LAB_PM/.claude/hooks"
+cp "$KIT/hooks/session-start-prime.sh" "$KIT/hooks/ledger_render.py" \
+   "$KIT/hooks/kit_integrity.py" "$LAB_PM/.claude/hooks/"
+# The loaded case, not a fixture: every section full, a foreign owner so the task check is
+# raised too, and auto-compaction left on so its report rides along. That is the largest
+# block this hook ever emits, and it is the one the cap has to hold.
+python3 - "$LAB_PM/.claude/session-ledger.md" <<'PY'
+import sys
+body = "# Session Ledger\n_session: SOMEONE-ELSE_\n\n"
+for s in ("TASK", "NEXT", "OPEN", "DECIDED", "VERIFIED", "DROPPED", "PLAN"):
+    body += "## %s\n" % s + "- an entry long enough to matter, with the command that proved it\n" * 12 + "\n"
+open(sys.argv[1], "w", encoding="utf-8").write(body)
+PY
+PM_CTX="$(cd "$LAB_PM" && echo '{"source":"startup","session_id":"THIS-ONE"}' \
+  | bash .claude/hooks/session-start-prime.sh 2>/dev/null \
+  | python3 -c 'import json, sys
+raw = sys.stdin.read()
+try:
+    print(json.loads(raw).get("hookSpecificOutput", {}).get("additionalContext", ""))
+except ValueError:
+    print(raw)')"
+PM_SAYS=""
+case "$PM_CTX" in *"lan mode"*) PM_SAYS="names-it" ;; esac
+# Naming it is half. The other half is what to do, and it has to rule out the one move that
+# costs the turn: measured 2026-08-24 18:22:47, a plan was approved and the next two writes
+# were still refused, so the session tried a project path, a shell redirect and a scratchpad
+# path before it stopped. A retry would have carried it: on the same day at 16:33:52 and
+# 16:44:27, outside plan mode entirely, a refused write went through on the next attempt
+# 21 and 38 seconds later.
+case "$PM_CTX" in *"retry"*|*"Retry"*) ;; *) PM_SAYS="" ;; esac
+case "$PM_CTX" in *"route"*) ;; *) PM_SAYS="" ;; esac
+[ "$PM_SAYS" = "names-it" ] \
+  && ok "the protocol names the refusal and the one move that costs the turn" \
+  || bad "protocol silent on a refused write" \
+        "it says append on every event, and not that the harness can say no or what to do"
+# The second half, and it is why the loaded case is built above: this block shares one
+# 10000-character SessionStart result with the restore, so every sentence added to the
+# protocol is taken out of somebody's reasoning. A budget checked against a small fixture
+# is not checked at all.
+PM_LEN=${#PM_CTX}
+{ [ "$PM_LEN" -gt 2000 ] && [ "$PM_LEN" -le 10000 ]; } \
+  && ok "the loaded startup block stays inside the cap at $PM_LEN characters" \
+  || bad "startup block outside its cap" "$PM_LEN characters against a 10000 cap"
 
 # ---------------------------------------------------------------------------
 echo "shell: every shipped shell file parses under bash 3.2 (the macOS default)"

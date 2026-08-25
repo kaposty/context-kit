@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.6.4 (2026-08-24)
+
+- **The protocol told the model to write on every event and never that the write can be
+  refused.** Plan mode refuses `Write` and `Edit`, the session ledger included, and the
+  refusal names no cause at all: `Permission to use Write has been denied`, nothing else, so
+  it reads like a rule about the path when it is a gate on the mode. Reported from the field
+  on 2026-08-24 out of two unrelated projects at once: a session read it as a path problem
+  and tried the plan file, a project directory and twice a shell heredoc, then asked a
+  sleeping user which route to take, while the events it was holding went nowhere. Three of
+  those refusals landed on the ledger itself (2026-08-22 02:02, 2026-08-22 18:37,
+  2026-08-24 00:09), and the gate can outlast the approval: after one approved plan, four
+  writes in the same turn were refused across 58 minutes, and the identical write went
+  through unchanged in the turn after the next user message. One line in the primed protocol
+  now names it, which is what raised that block's cap from 800 to 880 characters, and the
+  `session-ledger` and `checkpoint` skills carry the measurement and what to do instead. A
+  planning pass is the phase that produces the most `DECIDED` and `DROPPED` material of any,
+  so this was losing exactly the content the ledger exists for.
+- **Naming the refusal was half of it: the other half is one retry.** Reported again the same
+  evening, with the approval timestamped: a plan approved at 18:22:47, the next two writes
+  refused anyway, and the session tried a project path, a shell redirect and a scratchpad
+  path before stopping to ask, 29 minutes in. A single retry would have carried it, and not
+  only in a plan pass: on the same day at 16:33:52 and 16:44:27, outside any plan mode, a
+  refused write went through unchanged on the next attempt 21 and 38 seconds later. So the
+  protocol now says retry once, never take a second route, and the skills add the rest: after
+  an approval the first act is not a write, and a write that stays refused ends the turn
+  rather than starting a hunt. Where a stop condition is running the next turn starts by
+  itself, so the recovery costs nobody a message.
+- **A derived path set swallowed a directory the harness owns.** The install-recipe check
+  collected every `.claude/<dir>` named in a delivered command or skill and required the
+  recipe to create it. It anchored nowhere, so writing `~/.claude/plans` in a sentence about
+  where the harness saves an approved plan put the recipe in the red for a path no install
+  may create. The set is now anchored at the project.
+
 ## 1.6.3 (2026-08-23)
 
 - **The briefing digest read two clocks as one.** A transcript stamp is UTC, while git output,

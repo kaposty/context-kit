@@ -51,6 +51,20 @@ are, what is next) explicit on disk so nothing depends on the summary being good
   this is the periodic deep pass that brings the ledger (and everything else) fully
   up to date before a compaction.
 
+## Before you start: can this session write at all
+
+Every phase below ends in a file write, so one check comes first. If the session is in plan
+mode, `Write` and `Edit` are refused, the ledger included, and the refusal names no cause
+(`Permission to use Write has been denied`). Measured on 2026-08-22, inside a checkpoint
+pass: two refusals on the ledger before the third attempt landed. The gate can also outlast
+an approved plan for the rest of that turn.
+
+Retry the same write once, and do not work around it: no second path, no shell heredoc. If
+it stays refused, say in one sentence that the pass cannot write while the plan is in
+flight, hand back what you would have written, and end the turn. The next turn runs the
+phases. A checkpoint that reports green without having written is worse than one that says
+it could not run.
+
 ## The process
 
 Run these in order. Each phase is a quality gate, not a checkbox.

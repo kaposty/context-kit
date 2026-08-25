@@ -170,6 +170,38 @@ Resolving an item means editing it in place: an answered `OPEN` becomes a `DECID
 or a `VERIFIED`, and leaves `OPEN`. The ledger reflects the current state of the
 reasoning, not its history. It is a working set, not a changelog.
 
+### When the write is refused
+
+Plan mode refuses `Write` and `Edit`, and this file is not an exception. The refusal names
+no cause: `Permission to use Write has been denied`, nothing more, so it reads like a rule
+about the path when it is a gate on the mode. Measured on 2026-08-24 in two unrelated
+projects: one session read it as a path problem and tried the plan file, a project
+directory and twice a shell heredoc, then asked a sleeping user which route to take. Three
+of the refusals that night landed on the ledger itself (2026-08-22 02:02, 2026-08-22 18:37,
+2026-08-24 00:09), and the gate can outlast the approval: after one approved plan, four
+writes in the same turn were refused across 58 minutes, and the identical write went
+through unchanged in the turn after the next user message.
+
+So: **retry the same write once, and never take a second route to disk.** A retry is often
+all it takes, and not only in plan mode: measured on 2026-08-24 at 16:33:52 and 16:44:27,
+outside any plan pass, a refused write went through on the next attempt 21 and 38 seconds
+later, unchanged. If it stays refused, hold the events in your reply and end the turn
+instead of hunting; the next turn writes them in one go. Where a stop condition is running
+(`/goal` and its kind), that next turn starts by itself, so it costs the user nothing.
+
+Hunting is what makes this expensive. Measured the same day: a plan approved at 18:22:47,
+then a project path, a shell redirect and a scratchpad path tried in sequence, all refused,
+and the session stopped 29 minutes later to ask a question it could have avoided. This
+matters more than it sounds: a planning pass is the phase that produces the most `DECIDED`
+and `DROPPED` material of any, which is exactly the content the ledger exists for.
+
+**After an approval, the first act is not a write.** The plan file already exists, the
+harness wrote it, and the gate can outlast the approval for the rest of that turn.
+
+The plan itself needs no write from you. `ExitPlanMode` carries it, the harness saves it to
+`~/.claude/plans/<slug>.md` on approval and names that path in the approval message, and a
+copy inside the project is an act of implementation that belongs after the approval.
+
 ## Size discipline
 
 Target well under the hook cap, since the whole ledger is re-injected as one block.
