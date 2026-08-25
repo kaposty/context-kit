@@ -166,6 +166,11 @@ than waste the cap: two copies drift, and then nobody can tell which one is curr
 ledger holds what **this task** still has open; what outlives the task lives in the project
 state and is reached through `PLAN`.
 
+An `OPEN` item that only the user can close is put to them in the same turn it is written,
+through `AskUserQuestion` where that tool exists. Writing a question down is not asking it,
+and an item nobody was ever asked stays open for a reason that has nothing to do with the
+work.
+
 Resolving an item means editing it in place: an answered `OPEN` becomes a `DECIDED`
 or a `VERIFIED`, and leaves `OPEN`. The ledger reflects the current state of the
 reasoning, not its history. It is a working set, not a changelog.

@@ -6,7 +6,8 @@ description: >
   active settings sources, /permissions the resolved rules, /context what is loaded. Reads
   the transcript, git and the hook log for facts, the session ledger and project state file
   for the reasons, then writes six short blocks: progress, in progress, blocked, learned,
-  open problems, next steps. Reports only, never acts, and writes no file.
+  open problems, next steps. Writes no file, and its one action is the closing step: what is
+  blocked on the user is put to the user.
   TRIGGERS: "/brief", "brief me", "what happened", "where do we stand", "catch me up",
   "was ist passiert", "wo stehen wir", and the same intent in any other language.
   Project agnostic: no assumptions about language, stack, or repository layout.
@@ -29,7 +30,8 @@ on screen, and it dies when you have read it. That is why it stores nothing.
   every earlier run of this command.
 - **It changes nothing else either.** No commits, no flushing the ledger, no fixing what it
   finds. It names the next steps and stops. Self starting maintenance was measured as noise
-  in this kit before, and it is not coming back through a status command.
+  in this kit before, and it is not coming back through a status command. The one exception
+  is the closing step: what is blocked on the user is put to the user. It touches no file.
 - **It reports in the user's language**, matching the language they write in, and in that
   language's own characters. Never transliterate an accent or a diacritic away: a project may
   ban them in file and code names for portability, and that rule stops at the filename.
@@ -151,6 +153,25 @@ recommendation, not an action.
   commits and branch names. This is the most common way a briefing looks informative and
   informs nobody.
 - Around 25 lines. If there is more, the extra belongs in the ledger, not here.
+
+### 5. Put what is blocked on you to you
+
+The report ends, and then the blockers that are **yours** go into one `AskUserQuestion`
+call. This is last on purpose: the six blocks stand complete even if the dialog is
+dismissed, and a question asked before the report is a question asked without its context.
+
+- **Only where the user is the blocker.** A release, an access, a decision that is theirs.
+  "Waits on the outside: the build VM window expired" is not a question, it is a fact, and
+  it belongs in the report and nowhere else.
+- **One call, at most four.** That is the tool's own limit. Take the four that hold up the
+  most, and **name in the report which ones did not fit**, so the cut is visible instead of
+  looking like there were only four.
+- **The recommendation is the first option, and its description says why.** A recommended
+  option without a reason is a pre-selection, not a recommendation.
+- **Where `AskUserQuestion` does not exist** (a headless run, a sub agent, a scheduled run,
+  another harness), the same questions are the last lines of the report, numbered, and not
+  buried in a paragraph.
+- If nothing is blocked on the user, there is no call. Silence here is the healthy case.
 
 ## What good looks like
 

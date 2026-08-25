@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.6.5 (2026-08-25)
+
+- **A question that only the user can settle was allowed to stay a sentence.** "That one is
+  your call", "this stays open", an `OPEN` item written down and never put to anybody: all of
+  them look like the question was handled, and none of them can be answered by clicking. The
+  kit now says, in the four places a model reads, that when a question cannot be settled from
+  the code, the repository or a sensible default, and `AskUserQuestion` exists, that tool is
+  the channel, with a recommended option first and its reason in that option's description.
+  `CLAUDE.example.md` carries the rule, the `session-ledger` skill carries it for an `OPEN`
+  item, and `brief` and `checkpoint` end by putting what is blocked on the user to the user:
+  at most four, the ones that hold up the most, and the rest named in the report so a cut is
+  visible rather than silent. A restored ledger says the same for whatever stands in the way
+  of `NEXT`.
+- **It is a rule about the channel, not about how often to stop.** Nothing here asks for more
+  questions. What can be decided from the work is still decided without asking, and the
+  re-presentation at a session start is clamped to what blocks `NEXT`, because the whole
+  `OPEN` section would turn every start into a queue. The condition is the tool's presence,
+  not a kind of session: a sub agent, a headless run and a scheduled run do not have
+  `AskUserQuestion` in their tools, so the rule resolves itself there and names a fallback
+  instead of becoming a dead letter.
+- **Its effect is unmeasured, and the check knows it.** There is no detector: a guard that
+  fires on the words "your call" would find words rather than refusals, which is the failure
+  this kit already recorded once. The suite asserts delivery only, that the sentence reaches
+  the model in a rendered restore and that the four carriers still name the tool. Whether a
+  model then asks instead of writing the sentence is not tested, and no document here claims
+  otherwise.
+
 ## 1.6.4 (2026-08-24)
 
 - **The protocol told the model to write on every event and never that the write can be

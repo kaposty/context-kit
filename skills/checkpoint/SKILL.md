@@ -203,10 +203,21 @@ The test for this phase: after it, is there any durable file in the project whos
 this session made **false or incomplete**? If yes, the phase is not done. "Context must
 never be stale, anywhere" is the bar.
 
-### 7. Green light (content check, then write the marker)
+### 7. Put what is blocked on you to you
+
+A checkpoint that carries a user dependent blockage into the compaction makes the exact
+mistake this step exists against: after the compaction the blockage is still there, one
+window later, and nobody was asked. So before the green light, whatever in `OPEN` stands in
+the way of `NEXT` and only the user can settle goes to them in one `AskUserQuestion` call,
+at most four, the recommendation as the first option with its reason in the description.
+Only what blocks `NEXT`, never the whole section, and no call at all when nothing is
+blocked on them. Where the tool does not exist, the same questions are the last lines of
+the reply, numbered.
+
+### 8. Green light (content check, then write the marker)
 **First, a content check.** The marker asserts "the context is prepared", so it must not
 sit on top of an empty ledger. If this session genuinely had reasoning (decisions,
-verified facts, dropped paths) but the ledger is still empty after phases 1 to 6, the
+verified facts, dropped paths) but the ledger is still empty after phases 1 to 7, the
 checkpoint did not do its job: go back and flush it. A fresh marker over a hollow ledger
 is a false "preserved" signal, and it is exactly what the freshness guardrail cannot catch
 on its own, because the guardrail checks recency, not content. The only legitimate empty
@@ -238,7 +249,7 @@ hook blocks `/compact` unless this marker is fresh. The guardrail is idle-aware:
 ledger has not changed since the marker, `/compact` passes regardless of clock age (prepare
 at night, compact in the morning); the time window (default 8h,
 `SESSION_LEDGER_CHECKPOINT_MAX_AGE_MIN`) only bites when work happened since. Write the
-marker only after phases 1 to 6 are genuinely done, never as the first step.
+marker only after phases 1 to 7 are genuinely done, never as the first step.
 
 Then finish with a hand-off of **at most four lines**:
 - one line on what was persisted (ledger updated, plan synced, N decisions / M verified

@@ -5,7 +5,7 @@ by Mats Kaposty
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-blueviolet)](#install-as-a-claude-code-plugin)
 [![Tests](https://img.shields.io/github/actions/workflow/status/kaposty/context-kit/test.yml?label=tests)](https://github.com/kaposty/context-kit/actions/workflows/test.yml)
-[![Verification](https://img.shields.io/badge/verification-95%20assertions-blue)](#verify-then-prove)
+[![Verification](https://img.shields.io/badge/verification-96%20assertions-blue)](#verify-then-prove)
 
 **Ledger · Checkpoint · Guardrail**
 
@@ -78,7 +78,7 @@ session-start block becomes visible text instead of a suppressed result. So the 
 almost nothing" promise below holds with `python3` present. No Windows support outside WSL.
 
 Measured on both: macOS with the bash 3.2 it still ships, and Ubuntu 24.04 with bash 5.2 and
-Python 3.12 on arm64, 95 of 95 green in each. Both matter for a real reason: `stat -f %m` is
+Python 3.12 on arm64, 96 of 96 green in each. Both matter for a real reason: `stat -f %m` is
 mtime on BSD and mount point on GNU, and that difference shipped a silent defect once.
 
 ## Install (as a Claude Code plugin)
@@ -228,8 +228,8 @@ nothing, both measured in a real project:
   `permissions.additionalDirectories` names the location. Measured: three refused writes in a
   row, the session carried on without a plan file, and nothing said why.
 
-Finally, two blocks in your project's `CLAUDE.md`. Both are load-bearing, and both cost
-almost nothing, because that file is loaded anyway. They are also in
+Finally, three blocks in your project's `CLAUDE.md`. All three are load-bearing, and they
+cost almost nothing, because that file is loaded anyway. They are also in
 [CLAUDE.example.md](CLAUDE.example.md), ready to append. **Append, never replace:** that file
 carries your own rules and this only adds to them.
 
@@ -252,10 +252,24 @@ If you do not see a `Canary CTX-LEDGER-RESTORED` line in context, read
 Before answering "I have no record of that": the ledger carries this task only. Anything
 older lives in the project state file named in the ledger's `PLAN` section. Read it instead
 of declining.
+
+## When only you can answer it
+
+Some questions cannot be settled from the code, from the repository or from a sensible
+default: a release, an access, a trade off that is the user's to make. When one of those
+stays open and `AskUserQuestion` is available, that tool is the channel, with a recommended
+option first and the reason for it in that option's description.
+
+Not: "whether the tag goes out today is your call."
+Instead: the same question as an `AskUserQuestion` call, recommendation first.
+
+This is about the channel, not about how often to stop. Anything that can be decided from
+the work itself is still decided without asking.
 ```
 
 The first aims the summary at what matters, the second is the reliable way the reasoning
-comes back when a hook loses its race.
+comes back when a hook loses its race, and the third keeps a question that only you can
+answer from being written down as a sentence instead of being asked.
 
 Optional, and the thing that makes the kit yours rather than generic: copy
 `context-manifest.example.yaml` to `context-manifest.yaml` in your project root and name your
@@ -372,12 +386,12 @@ taking that path in the first place.
 Two different questions, and most tools only answer the first.
 
 ```bash
-bash tests/run.sh    # 95 assertions over the renderer, the hooks and the tools
+bash tests/run.sh    # 96 assertions over the renderer, the hooks and the tools
 ```
 
 That proves the **mechanics**: the parts behave, the budget holds, the canary is never
 printed over a damaged restore. Run it against the commit before the release shaping and many
-go red, so the net can actually fail. One of the 95 is aimed at the suite itself: a checker
+go red, so the net can actually fail. One of the 96 is aimed at the suite itself: a checker
 that dies must go red, not silently green, which is how a broken check once passed while
 measuring nothing.
 
@@ -428,8 +442,12 @@ a calm day is two blocks, a bad one is six. Every line is tagged `[measured]` or
 a failing command and an impression never share a voice.
 
 Two things it will not do. **It writes no file**, not even a marker: a briefing is
-re-derivable, and a stored one only goes stale. **It changes nothing**, it names the next
-steps and stops. It is the mirror image of the checkpoint, which writes for the model so
+re-derivable, and a stored one only goes stale. **It changes nothing on disk**, it names the
+next steps and stops. It does one thing beyond reporting, at the very end: whatever is
+blocked on **you**, and only you, goes into a single `AskUserQuestion` call, at most four,
+each with a recommended option first and the reason for it. A blocker that waits on the
+outside is a fact for the report, not a question. What does not fit into the call is named
+in the report as not asked, so a cut is visible instead of looking like a short list. It is the mirror image of the checkpoint, which writes for the model so
 reasoning survives a compaction; this one writes for you, once, and dies when you have read it.
 
 ## What you actually experience

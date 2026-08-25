@@ -516,6 +516,19 @@ if [ "$KEPT" -eq 1 ]; then
       _add "reasoning are missing. Read \`$LEDGER\` before you rely on it._"
     fi
 
+    # WHAT BLOCKS THE USER GOES TO THE USER, ONCE, AT THE START. An OPEN item only the
+    # person can settle is not carried forward by writing it down again: it sits there for
+    # as long as nobody is asked. This is a session start only. The re-inject after a
+    # compaction lands mid-turn, where a question interrupts work in flight, so it stays
+    # out of that path. Clamped to what stands in the way of NEXT, because the whole
+    # section would turn every start into a queue of questions, and that is a change to
+    # how often the model stops, which this rule deliberately does not make.
+    _add ""
+    _add "**Blocked on the user:** an \`OPEN\` item above that stands in the way of \`NEXT\` and"
+    _add "that only the user can settle goes to them through \`AskUserQuestion\` in your first"
+    _add "reply, one call for all of them, your recommendation as the first option with its"
+    _add "reason in that option's description. Only what blocks \`NEXT\`, not the whole section."
+
     # The one thing this hook cannot decide: is this ledger mine, or does it belong to
     # another conversation in the same directory? Say so, and hand over the exact escape.
     if [ "$FOREIGN" -eq 1 ]; then

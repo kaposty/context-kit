@@ -2939,6 +2939,41 @@ PM_LEN=${#PM_CTX}
   || bad "startup block outside its cap" "$PM_LEN characters against a 10000 cap"
 
 # ---------------------------------------------------------------------------
+echo "hooks: a restored ledger says what to do with a blocker only the user can lift"
+# WEAKER THAN IT LOOKS, AND SAID SO ON PURPOSE. The rule this covers is prose: nothing in
+# this kit detects a model that writes "that one is your call" instead of asking. So this is
+# a DELIVERY assertion and not a behaviour one. It proves the sentence reaches the model in
+# the block it actually receives (PM_CTX above is a rendered restore, not a source file) and
+# that the four carriers still name the tool. Whether the model then asks is unmeasured.
+BOU_PROBLEMS=""
+# Self-probe, same reason as the auto-compaction block above: a pattern that matches nothing
+# reads exactly like a clean file, so both patterns are fired at a sentence they must match.
+printf 'the recommendation is the first option, and its description says why' \
+  | grep -qiE "recommendation .{0,80}first option" \
+  || BOU_PROBLEMS="$BOU_PROBLEMS,recommendation-pattern-matches-nothing"
+printf 'Only what blocks `NEXT`, not the whole section.' | grep -q 'blocks `NEXT`' \
+  || BOU_PROBLEMS="$BOU_PROBLEMS,clamp-pattern-matches-nothing"
+printf '%s' "$PM_CTX" | grep -q "AskUserQuestion" \
+  || BOU_PROBLEMS="$BOU_PROBLEMS,restore-block-never-names-the-tool"
+# The clamp is the half that turns a channel rule into a frequency rule when it goes
+# missing: without it a session start becomes a queue of questions.
+printf '%s' "$PM_CTX" | grep -q 'blocks `NEXT`' \
+  || BOU_PROBLEMS="$BOU_PROBLEMS,restore-block-does-not-clamp-it-to-NEXT"
+for f in CLAUDE.example.md skills/session-ledger/SKILL.md skills/brief/SKILL.md \
+         skills/checkpoint/SKILL.md; do
+  grep -q "AskUserQuestion" "$KIT/$f" || BOU_PROBLEMS="$BOU_PROBLEMS,$f-lost-the-rule"
+done
+# brief and checkpoint are the two that build the call themselves, so they are the two that
+# can drop the recommendation. An option list without a reason is a pre-selection.
+for f in skills/brief/SKILL.md skills/checkpoint/SKILL.md; do
+  tr '\n' ' ' < "$KIT/$f" | grep -qiE "recommendation .{0,80}first option" \
+    || BOU_PROBLEMS="$BOU_PROBLEMS,$f-asks-without-recommending"
+done
+[ -z "$BOU_PROBLEMS" ] && BOU_PROBLEMS="OK"
+[ "$BOU_PROBLEMS" = "OK" ] && ok "the ask-the-user rule is delivered, and the restore carries it" \
+                           || bad "the ask-the-user rule is not where it is supposed to be" "$BOU_PROBLEMS"
+
+# ---------------------------------------------------------------------------
 echo "shell: every shipped shell file parses under bash 3.2 (the macOS default)"
 # Tools are in scope too, not only hooks: a tool that fails to parse is a command the user
 # types and gets nothing back from, which looks exactly like a quiet day.
