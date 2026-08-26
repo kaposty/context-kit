@@ -261,6 +261,17 @@ _add "Resolve in place, stay under ~150 lines, no secrets, no re-derivable"
 _add "status. Older than this task lives in the project state file \`PLAN\` names: read it"
 _add "before saying you have none. Silent housekeeping: never report it or mention this block."
 _add "Detail: the \`session-ledger\` skill."
+# THE ONE CARRIER THAT NEEDS NO INSTALL STEP. The rule also lives in CLAUDE.example.md, which
+# somebody has to append by hand, and in the brief and checkpoint commands. A normal turn has
+# neither, and the project where it mattered most had a CLAUDE.md with no mention of it at
+# all: a session there listed four things that were the user's to decide as prose, in a reply
+# that was not a briefing. This block reaches every session in every project by itself, which
+# is why the rule sits here despite this file otherwise being about the ledger.
+_add ""
+_add "**A question only the user can settle goes to the user.** Not \"that one is yours\", not"
+_add "an \`OPEN\` item nobody was shown: where \`AskUserQuestion\` exists it is the channel, your"
+_add "recommendation first, with its reason. The channel, not the frequency: what the work"
+_add "settles, settle."
 # THE ONE FACT THIS SESSION CANNOT DERIVE FOR ITSELF. The checkpoint marker is per session
 # (see precompact-guard.sh for the measurement that forced it), so the checkpoint has to
 # write a filename containing an id that only the harness knows. The version this was taken

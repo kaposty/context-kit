@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.6.7 (2026-08-26)
+
+- **The rule had no carrier for an ordinary turn.** 1.6.5 put it in `CLAUDE.example.md`, a
+  file somebody has to append by hand, and 1.6.6 put it in the `brief` and `checkpoint`
+  commands, which only a slash command reaches. A normal reply has neither. Measured in the
+  largest project installed here: `grep -c AskUserQuestion CLAUDE.md` returned 0, and a
+  session there closed a report with four things that were the user's to decide, listed as
+  prose. The primed session-start block carries the rule now, because it is the one carrier
+  that arrives in every project without an install step, and the block's cap goes from 880 to
+  1150 characters for it. That cap has been raised twice before, both times for a fact no
+  session can derive on its own, and this is the same test.
+- **And it had to survive a compaction, which is a different hook.** `compact`, `resume` and
+  `fork` are matched by the re-inject, not by the primed block, so a rule carried only in the
+  latter dies at the first compaction, exactly when a session is most likely to hand a
+  decision back as a sentence. The re-inject carries the same text now, word for word, so the
+  two cannot drift.
+- **The check asserts both**, against a project with no ledger at all (the path a fresh
+  session takes) and against a real re-inject with a probe token, so the transition is
+  measured rather than hoped for. Seen red first: two findings before the primed block was
+  written, and one more, `the-rule-dies-at-the-first-compaction`, before the re-inject was.
+
 ## 1.6.6 (2026-08-26)
 
 - **1.6.5 put the new step in the skill and not in the command, and the command is what

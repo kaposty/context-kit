@@ -1,5 +1,5 @@
 # context-kit manifest, written by sync.sh. Do not edit by hand.
-# fingerprint a38536fbd1472b6d  files 15
+# fingerprint 997e2b5e2b5be24a  files 15
 be2ff26e61bedfbd495a039aa24cef128f7403f26b527014f4198b6b7d8b9d69  commands/brief.md
 ce8478d380b50a8bce6b1607fe327b0cec25b7a0caac8451d2c3b87e3e47cc21  commands/checkpoint.md
 e3c1bc4eeebed4a76c90274666dac03d53e871a4b81c51e5434d90d44eb53929  commands/prove.md
@@ -8,8 +8,8 @@ e3c1bc4eeebed4a76c90274666dac03d53e871a4b81c51e5434d90d44eb53929  commands/prove
 76f8b38da6d108e7bcec7426cdf3ad415307d7fd39a5a9e2fb64bfae63a03b2c  hooks/ledger_render.py
 e92cc4f82f33a39c1dae194a6bce9347582ac1162fc1767e745d554e792f2769  hooks/precompact-guard.sh
 d089c14f740385a8ef8b7ae194d8dd81dfb4824b91a870e4c1115fcb7c33841b  hooks/prompt-checkpoint.sh
-2848740fc7a1c9c512edd4d95664cf6bca336e6914aff68ee06099ebc2cc141d  hooks/session-start-prime.sh
-93b0c35835c10f38155e061a176c3ab5cdeab3ec1b4ca7211f6dacf81f3a2d6c  hooks/session-start-reinject.sh
+0d375634b86fb55e5fe0c0b5c360edd18c7ee5e3f9f12d6424820e53cb1c9f51  hooks/session-start-prime.sh
+49510d15e57130786acf66ed19c6843e98ae62e5974e29488addccf71006ed6f  hooks/session-start-reinject.sh
 db225d1f84b480eb030072460a17890aaa1d7549aa73746037d1a706b127b40f  skills/brief/SKILL.md
 f4dcc7c24e95249d3c78fcc5e10a38371ee6469ca000836259a3e568682b4b0b  skills/checkpoint/SKILL.md
 1e95d1f39f981a5ceb646862cfcba56a8172bee9bb1edf0f8640f9fd3c3e8e8e  skills/session-ledger/SKILL.md

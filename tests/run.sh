@@ -504,8 +504,17 @@ PROTO_LEN="$(_silent_json "$OUT" SessionStart)"
 # routes to disk in one turn, then a question to a sleeping user, while the events it was
 # holding went nowhere. Nothing in the session can derive this. Raise it again only for
 # something equally unavoidable.
-{ [ "${PROTO_LEN:-0}" -gt 0 ] && [ "$PROTO_LEN" -le 880 ]; } \
-  && ok "the primed protocol stays under 880 characters ($PROTO_LEN)" \
+# 880 -> 1150 buys the one rule that had no carrier of its own. It also lives in
+# CLAUDE.example.md, which somebody has to append by hand, and in two commands, which only a
+# slash command reaches. A normal turn in a project that never appended the block has
+# nothing: measured 2026-08-26 in the largest project here, `grep -c AskUserQuestion
+# CLAUDE.md` returned 0 and a session listed four decisions that were the user's as prose,
+# in a reply that was not a briefing. That is the same test as the two raises above, a fact
+# no session can derive from anything it can see. It cost 261 characters after the wording
+# was cut twice; the whole SessionStart result is capped at 10000 and the loaded case
+# measures well under it, so this trades against reasoning only in the extreme.
+{ [ "${PROTO_LEN:-0}" -gt 0 ] && [ "$PROTO_LEN" -le 1150 ]; } \
+  && ok "the primed protocol stays under 1150 characters ($PROTO_LEN)" \
   || bad "primed protocol too fat or unreadable" "$PROTO_LEN characters at every session start"
 
 printf '# Session Ledger\n\n## TASK\nX\n\n## DROPPED\n- PATH-A dropped: "quoted" and \\ escaped\n' \
@@ -2986,6 +2995,60 @@ done
 [ -z "$BOU_PROBLEMS" ] && BOU_PROBLEMS="OK"
 [ "$BOU_PROBLEMS" = "OK" ] && ok "the ask-the-user rule is delivered, and the restore carries it" \
                            || bad "the ask-the-user rule is not where it is supposed to be" "$BOU_PROBLEMS"
+
+# ---------------------------------------------------------------------------
+echo "hooks: the rule reaches a session that has no ledger and no CLAUDE.md block"
+# REPORTED FROM THE FIELD ON 2026-08-26, and it is the second carrier this rule was missing.
+# 1.6.5 put it in CLAUDE.example.md, a file somebody has to append by hand, and in the brief
+# and checkpoint commands. A NORMAL turn has neither. Measured in the project where it
+# mattered most: `grep -c AskUserQuestion CLAUDE.md` returned 0, and a session there listed
+# four things that were the user's to decide as prose, in a reply that was not a briefing.
+# The primed block is the only carrier that arrives without an install step, so the rule
+# belongs in it, and this asserts it against a project with NO ledger at all: that is the
+# path a fresh session takes, and it must not depend on a restore being present.
+LAB_BOU="$TMP/labbou"; mkdir -p "$LAB_BOU/.claude/hooks"
+cp "$KIT/hooks/session-start-prime.sh" "$KIT/hooks/ledger_render.py" \
+   "$KIT/hooks/kit_integrity.py" "$LAB_BOU/.claude/hooks/"
+BOU_CTX="$(cd "$LAB_BOU" && echo '{"source":"startup","session_id":"FRESH-ONE"}' \
+  | bash .claude/hooks/session-start-prime.sh 2>/dev/null \
+  | python3 -c 'import json, sys
+raw = sys.stdin.read()
+try:
+    print(json.loads(raw).get("hookSpecificOutput", {}).get("additionalContext", ""))
+except ValueError:
+    print(raw)')"
+BOU2=""
+printf '%s' "$BOU_CTX" | grep -q "AskUserQuestion" \
+  || BOU2="$BOU2,a-fresh-session-is-never-told-about-the-tool"
+# And it must say it is about the channel, or it reads as an order to stop more often.
+printf '%s' "$BOU_CTX" | grep -qi "channel" \
+  || BOU2="$BOU2,says-nothing-about-this-being-the-channel-not-the-frequency"
+# AND IT HAS TO SURVIVE A COMPACTION, which is a different hook entirely. `compact`,
+# `resume` and `fork` are matched by the re-inject, not by this file, so a rule that lives
+# only in the primed block dies at the first compaction and every long session loses it
+# exactly when the context is thinnest. That is the transition test this project asks for in
+# one sentence: what does the change do to somebody who started before it existed, or who is
+# mid-session when it lands.
+printf '# Session Ledger\n_session: SOME-ID_\n\n## NEXT\n- BOU-TRANSITION-PROBE\n' \
+  > "$LAB_BOU/.claude/session-ledger.md"
+cp "$KIT/hooks/session-start-reinject.sh" "$LAB_BOU/.claude/hooks/"
+BOU_RE="$(cd "$LAB_BOU" && echo '{"source":"compact","session_id":"SOME-ID"}' \
+  | bash .claude/hooks/session-start-reinject.sh 2>/dev/null \
+  | python3 -c 'import json, sys
+raw = sys.stdin.read()
+try:
+    print(json.loads(raw).get("hookSpecificOutput", {}).get("additionalContext", ""))
+except ValueError:
+    print(raw)')"
+case "$BOU_RE" in
+  *BOU-TRANSITION-PROBE*) ;;
+  *) BOU2="$BOU2,the-probe-itself-did-not-run-so-this-measures-nothing" ;;
+esac
+printf '%s' "$BOU_RE" | grep -q "AskUserQuestion" \
+  || BOU2="$BOU2,the-rule-dies-at-the-first-compaction"
+[ -z "$BOU2" ] && BOU2="OK"
+[ "$BOU2" = "OK" ] && ok "the rule reaches a fresh session and survives a compaction" \
+                   || bad "the rule depends on a carrier somebody has to install" "$BOU2"
 
 # ---------------------------------------------------------------------------
 echo "shell: every shipped shell file parses under bash 3.2 (the macOS default)"

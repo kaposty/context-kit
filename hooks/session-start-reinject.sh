@@ -183,6 +183,18 @@ else
   _add "reasoning are missing. Read \`$LEDGER\` before you rely on it._"
 fi
 
+# THE ONE RULE THAT HAS TO SURVIVE THE SUMMARY. Everything else in this hook is the ledger
+# coming back; this is the exception, and it is here because the primed block that carries it
+# does NOT fire on compact, resume or fork. A rule that lives only there dies at the first
+# compaction, which is exactly when a session is most likely to hand a decision back as a
+# sentence instead of asking. Same wording as the primed block on purpose: two carriers, one
+# text, so they cannot drift into saying different things.
+_add ""
+_add "**A question only the user can settle goes to the user.** Not \"that one is yours\", not"
+_add "an \`OPEN\` item nobody was shown: where \`AskUserQuestion\` exists it is the channel, your"
+_add "recommendation first, with its reason. The channel, not the frequency: what the work"
+_add "settles, settle."
+
 [ -n "$SESSION_ID" ] && { _add ""; _add "Checkpoint marker for this session: \`.claude/.checkpoint-ready.${SESSION_ID}\`"; }
 
 # Suppressed JSON result, same contract as the prime hook: the model gets the restore, the
