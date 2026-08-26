@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.6.6 (2026-08-26)
+
+- **1.6.5 put the new step in the skill and not in the command, and the command is what
+  runs.** `/brief` is driven by `commands/brief.md`, which carries the whole procedure itself
+  and never reads the skill on the way, so the closing step existed in a document nobody
+  executes. Worse than absent: line 6 of that file said `Report only. Write no file, commit
+  nothing, fix nothing`, three lines above nothing, and an absolute instruction read first
+  wins over a paragraph that is not there. Found by the first real `/brief` after the
+  release, in a project whose own `CLAUDE.md` already demands the tool on any unclarity: the
+  command text beat the project rule. `commands/brief.md` and `commands/checkpoint.md` carry
+  the step now, and the contradiction is gone rather than outvoted.
+- **The assertion went green over it, because it checked the four files the change had
+  touched.** That is the design document, not the door that is used. It now covers the two
+  command files as well, and it fails on a `report only` line surviving next to a step that
+  asks. Seen red against the broken state first: five findings, one per real defect.
+
 ## 1.6.5 (2026-08-25)
 
 - **A question that only the user can settle was allowed to stay a sentence.** "That one is

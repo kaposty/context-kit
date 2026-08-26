@@ -2959,13 +2959,27 @@ printf '%s' "$PM_CTX" | grep -q "AskUserQuestion" \
 # missing: without it a session start becomes a queue of questions.
 printf '%s' "$PM_CTX" | grep -q 'blocks `NEXT`' \
   || BOU_PROBLEMS="$BOU_PROBLEMS,restore-block-does-not-clamp-it-to-NEXT"
+# THE COMMAND FILES ARE IN THIS LIST BECAUSE THEY WERE MISSING FROM IT, and that cost a
+# release. `/brief` is driven by commands/brief.md, which carries the whole procedure itself
+# and does not read the skill on the way. The first version of this check asserted the four
+# files the change had touched, so it went green over a `/brief` that could not ask, and a
+# user found it by running the command. The rule is guard the door that is used, not the
+# document that describes it.
 for f in CLAUDE.example.md skills/session-ledger/SKILL.md skills/brief/SKILL.md \
-         skills/checkpoint/SKILL.md; do
+         skills/checkpoint/SKILL.md commands/brief.md commands/checkpoint.md; do
   grep -q "AskUserQuestion" "$KIT/$f" || BOU_PROBLEMS="$BOU_PROBLEMS,$f-lost-the-rule"
+done
+# And the contradiction has to go, not just be outvoted by a later paragraph: "report only,
+# fix nothing" three lines above a step that asks is an instruction fight the earlier line
+# wins, because it is read first and it is absolute.
+for f in commands/brief.md skills/brief/SKILL.md; do
+  tr '\n' ' ' < "$KIT/$f" | grep -qiE "[Rr]eport only[.,]? +[Ww]rite no file" \
+    && BOU_PROBLEMS="$BOU_PROBLEMS,$f-still-says-report-only"
 done
 # brief and checkpoint are the two that build the call themselves, so they are the two that
 # can drop the recommendation. An option list without a reason is a pre-selection.
-for f in skills/brief/SKILL.md skills/checkpoint/SKILL.md; do
+for f in skills/brief/SKILL.md skills/checkpoint/SKILL.md commands/brief.md \
+         commands/checkpoint.md; do
   tr '\n' ' ' < "$KIT/$f" | grep -qiE "recommendation .{0,80}first option" \
     || BOU_PROBLEMS="$BOU_PROBLEMS,$f-asks-without-recommending"
 done

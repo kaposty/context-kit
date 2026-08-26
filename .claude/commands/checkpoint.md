@@ -37,13 +37,20 @@ Nothing may be stale. Work the phases in order, each one is a quality gate:
    - correct project knowledge docs this session changed, in place (do not append blindly).
    - test: is there a durable file this session made false or incomplete? If yes, the phase
      is not done.
-7. Write the freshness marker, and it is PER SESSION: the session-start block named the path
+7. Put what is blocked on the user to the user. A checkpoint that carries a user dependent
+   blockage into the compaction makes the exact mistake this pass exists against: one window
+   later it is still there and nobody was asked. So before the marker, whatever in `OPEN`
+   stands in the way of `NEXT` and only the user can settle goes into one `AskUserQuestion`
+   call, at most four, the recommendation as the first option with its reason in that
+   option's description. Only what blocks `NEXT`, never the whole section, and no call at all
+   when nothing is blocked on them.
+8. Write the freshness marker, and it is PER SESSION: the session-start block named the path
    on a line beginning `Checkpoint marker for this session:`. Write that file
    (`.claude/.checkpoint-ready.<session id>`), falling back to `echo <session id> > .claude/.checkpoint-ready`
    only if the path is nowhere to be found, and say so if you fall back. Never invent an id
    or take one from a restored ledger, it belongs to another session. Only AFTER phases 1
-   through 6, never as the first step.
-8. Give a short, explicit hand-off: what was persisted (ledger / project state / memory /
+   through 7, never as the first step.
+9. Give a short, explicit hand-off: what was persisted (ledger / project state / memory /
    N decisions), the "what is next" line verbatim, any bloat warning, then exactly:
    **"Checkpoint saved. Safe to run /compact now."**
 

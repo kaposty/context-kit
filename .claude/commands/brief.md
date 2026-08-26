@@ -3,7 +3,8 @@ description: Briefing on what happened since you last looked, so you stay in the
 argument-hint: "[24h | 90m | 3d | a date]"
 ---
 
-Run the brief skill now. Report only. Write no file, commit nothing, fix nothing.
+Run the brief skill now. Report, and close by putting what is blocked on the user to the
+user. Write no file, commit nothing, fix nothing else.
 
 1. **Facts.** Run exactly this, it resolves the install itself instead of making you guess:
    ```bash
@@ -26,6 +27,14 @@ Run the brief skill now. Report only. Write no file, commit nothing, fix nothing
 5. **Never let an identifier stand in for the change.** `#3021 merged` says only that a
    number moved; write what it does and put the identifier in parentheses if it is needed at
    all. Same for tickets, decision records, commits and branches.
+
+6. **Close by putting what is blocked on the user to the user.** After the six blocks, never
+   before: the report then stands complete even if the dialog is dismissed. Only items where
+   the user is the blocker, a release, an access, a decision that is theirs. Something waiting
+   on the outside world is a fact for the report, not a question. One `AskUserQuestion` call,
+   at most four items, the recommendation as the first option with its reason in that option's
+   description. Whatever does not fit is named in the report as not asked, so the cut is
+   visible instead of looking like a short list. Nothing blocked on them, no call.
 
 Open with one line naming the window and its real span, and put anything that limits how far
 the report can be trusted into that same line: a cut, an `INCOMPLETE`, a window the digest
