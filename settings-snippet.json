@@ -179,6 +179,11 @@
             "type": "command",
             "command": ".claude/hooks/ledger-lint.sh",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": ".claude/hooks/ask-guard.sh",
+            "timeout": 10
           }
         ]
       }

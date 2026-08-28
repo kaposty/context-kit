@@ -3051,6 +3051,69 @@ printf '%s' "$BOU_RE" | grep -q "AskUserQuestion" \
                    || bad "the rule depends on a carrier somebody has to install" "$BOU2"
 
 # ---------------------------------------------------------------------------
+echo "guard: a turn that hands the user a list of decisions without asking is sent back"
+# WHY A GUARD AT ALL, after this kit spent three releases arguing that prose is enough.
+# Measured 2026-08-28 in a project where the rule was delivered THREE times over: the primed
+# block carried it (7670 characters, the sentence present), the project's own CLAUDE.md
+# demanded the tool under its first non-negotiable rule, and the delivered brief command
+# carried the closing step. The reply still ended with a heading naming four things that were
+# the user's to decide, one of them a written-out question. That is the adherence floor this
+# project already recorded once, and no further wording moves it.
+#
+# NARROW ON PURPOSE, and the narrowness is the whole design. It fires only where all three
+# hold: a list of at least two items, a lead-in that hands those items to the user, and no
+# AskUserQuestion call anywhere in the same turn. A status list does not trigger it, and
+# neither does a single sentence, because the earlier claim sentinel proved that a guard
+# hunting words finds words rather than refusals.
+GUARD="$KIT/hooks/ask-guard.sh"
+AG=""
+LAB_AG="$TMP/labag"; mkdir -p "$LAB_AG/.claude/hooks"
+[ -f "$GUARD" ] && cp "$GUARD" "$LAB_AG/.claude/hooks/"
+_ag_run() {  # $1 = transcript file, $2 = stop_hook_active (true/false)
+  (cd "$LAB_AG" && printf '{"transcript_path":"%s","stop_hook_active":%s,"session_id":"AG"}' "$1" "$2" \
+    | bash .claude/hooks/ask-guard.sh 2>/dev/null)
+}
+_ag_msg() {  # build one assistant text message
+  python3 -c 'import json,sys; print(json.dumps({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":sys.argv[1]}]}}))' "$1"
+}
+HANDOFF='Der Rest ist gemessen.
+
+**Was bei dir liegt**
+1. Der neue Block, jetzt in der richtigen Reihenfolge.
+2. Das Label zu Tag 2. An welchem sitzt dein DOL, oder an keinem?
+3. Die Regel selbst.'
+STATUS='Stand der Arbeit:
+1. Suite ist gruen.
+2. Der Push ist durch.'
+{ _ag_msg '{"role":"user"}' >/dev/null 2>&1; } # noop, keeps shellcheck quiet about the helper
+printf '%s\n' "$(_ag_msg "$HANDOFF")" > "$TMP/ag-handoff.jsonl"
+printf '%s\n' "$(_ag_msg "$STATUS")"  > "$TMP/ag-status.jsonl"
+{ printf '%s\n' "$(_ag_msg "$HANDOFF")"
+  python3 -c 'import json; print(json.dumps({"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"AskUserQuestion","input":{}}]}}))'
+} > "$TMP/ag-asked.jsonl"
+
+if [ ! -f "$GUARD" ]; then
+  AG="$AG,no-guard-ships-at-all"
+else
+  OUT_AG="$(_ag_run "$TMP/ag-handoff.jsonl" false)"
+  printf '%s' "$OUT_AG" | grep -q '"block"' || AG="$AG,a-handoff-list-without-a-call-is-let-through"
+  # The reason has to name the tool, or the model is blocked and told nothing usable.
+  printf '%s' "$OUT_AG" | grep -q 'AskUserQuestion' || AG="$AG,blocks-without-saying-what-to-do"
+  # Negative cases matter more than the positive one: a guard that fires on everything is
+  # removed within a day, and then the real cases go unwatched again.
+  printf '%s' "$(_ag_run "$TMP/ag-status.jsonl" false)" | grep -q '"block"' \
+    && AG="$AG,fires-on-a-plain-status-list"
+  printf '%s' "$(_ag_run "$TMP/ag-asked.jsonl" false)" | grep -q '"block"' \
+    && AG="$AG,fires-even-though-the-turn-did-ask"
+  # And it must never be able to loop: the harness sets stop_hook_active on the retry.
+  printf '%s' "$(_ag_run "$TMP/ag-handoff.jsonl" true)" | grep -q '"block"' \
+    && AG="$AG,can-block-its-own-retry-and-loop"
+fi
+[ -z "$AG" ] && AG="OK"
+[ "$AG" = "OK" ] && ok "the guard sends back a handoff list, and stays quiet on the rest" \
+                 || bad "the ask-guard does not hold" "$AG"
+
+# ---------------------------------------------------------------------------
 echo "shell: every shipped shell file parses under bash 3.2 (the macOS default)"
 # Tools are in scope too, not only hooks: a tool that fails to parse is a command the user
 # types and gets nothing back from, which looks exactly like a quiet day.

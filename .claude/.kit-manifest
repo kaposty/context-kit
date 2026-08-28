@@ -1,8 +1,9 @@
 # context-kit manifest, written by sync.sh. Do not edit by hand.
-# fingerprint 997e2b5e2b5be24a  files 15
+# fingerprint 2fa13605516f17a7  files 16
 be2ff26e61bedfbd495a039aa24cef128f7403f26b527014f4198b6b7d8b9d69  commands/brief.md
 ce8478d380b50a8bce6b1607fe327b0cec25b7a0caac8451d2c3b87e3e47cc21  commands/checkpoint.md
 e3c1bc4eeebed4a76c90274666dac03d53e871a4b81c51e5434d90d44eb53929  commands/prove.md
+2adfda2d8afdfb4bb46592adbebd21f69812f0597291577a2ec4aaa90c3a41f1  hooks/ask-guard.sh
 70dc05ac8064b2f88ad6cdba37eb66d6fcef89d1337e5c7c731bd31cc004b91c  hooks/kit_integrity.py
 668ebcc896839de38f01e525f7e0be8c142d671d09c6a0d60bd81ee411033d7a  hooks/ledger-lint.sh
 76f8b38da6d108e7bcec7426cdf3ad415307d7fd39a5a9e2fb64bfae63a03b2c  hooks/ledger_render.py

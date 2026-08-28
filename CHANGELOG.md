@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.6.8 (2026-08-28)
+
+- **Prose was measured and it was not enough, so there is a guard now.** Three releases argued
+  that a rule of this shape does not need a mechanism. Measured 2026-08-28 in a project where
+  the rule was delivered three times over: the primed block carried it (7670 characters, the
+  sentence present in the emitted payload, `prime source=startup FIRED` in that project's hook
+  log), the project's own `CLAUDE.md` demanded the tool under its first non-negotiable rule,
+  and the delivered `brief` command carried the closing step. The reply still ended with a
+  heading naming four things that were the user's to decide, one of them a written-out
+  question. That is the adherence floor, and no further wording moves it.
+- **`hooks/ask-guard.sh`, on `Stop`, and it blocks rather than whispers.** A Stop hook that
+  returns `additionalContext` reaches the model after the turn is over, which helps next time
+  and not this time. `{"decision":"block","reason":...}` ends the stop instead, so the user
+  gets the answer they were going to get PLUS the question. The reason names what to do: at
+  most four, recommendation first with its reason, do not repeat the list as prose.
+- **Narrow, and the narrowness is the design.** It fires only where all three hold: a list of
+  at least two items, a lead-in that hands those items to the user, and no `AskUserQuestion`
+  call anywhere in the same turn. A status list does not trigger it, a single sentence does
+  not, and a turn that did ask does not. The earlier claim sentinel in a sibling project
+  proved the alternative: a guard hunting words finds words rather than refusals.
+- **It cannot loop**: `stop_hook_active` returns immediately, and a cooldown file is the second
+  belt. Off with `SESSION_LEDGER_ASK_GUARD=off`. The check covers all five behaviours, the one
+  positive and the four negatives, and was seen red with `no-guard-ships-at-all` first.
+
 ## 1.6.7 (2026-08-26)
 
 - **The rule had no carrier for an ordinary turn.** 1.6.5 put it in `CLAUDE.example.md`, a
