@@ -3070,7 +3070,21 @@ AG=""
 LAB_AG="$TMP/labag"; mkdir -p "$LAB_AG/.claude/hooks"
 [ -f "$GUARD" ] && cp "$GUARD" "$LAB_AG/.claude/hooks/"
 _ag_run() {  # $1 = transcript file, $2 = stop_hook_active (true/false)
+  # THE COOLDOWN FILE HAS TO GO BETWEEN CASES, or every negative passes for the wrong reason.
+  # Caught in this suite before it shipped: the positive case writes the state, and the four
+  # negatives that follow within the window are then silent because of the cooldown rather
+  # than because of the logic. A fixture that routes around the thing under test measures
+  # nothing and looks identical to a pass.
+  rm -f "$LAB_AG/.claude/.ask-guard-state"
   (cd "$LAB_AG" && printf '{"transcript_path":"%s","stop_hook_active":%s,"session_id":"AG"}' "$1" "$2" \
+    | bash .claude/hooks/ask-guard.sh 2>/dev/null)
+}
+# And the cooldown itself needs its own case, since the line above deliberately defeats it.
+_ag_cooldown_holds() {
+  rm -f "$LAB_AG/.claude/.ask-guard-state"
+  (cd "$LAB_AG" && printf '{"transcript_path":"%s","stop_hook_active":false,"session_id":"AG"}' "$1" \
+    | bash .claude/hooks/ask-guard.sh 2>/dev/null) >/dev/null
+  (cd "$LAB_AG" && printf '{"transcript_path":"%s","stop_hook_active":false,"session_id":"AG"}' "$1" \
     | bash .claude/hooks/ask-guard.sh 2>/dev/null)
 }
 _ag_msg() {  # build one assistant text message
@@ -3105,6 +3119,28 @@ else
     && AG="$AG,fires-on-a-plain-status-list"
   printf '%s' "$(_ag_run "$TMP/ag-asked.jsonl" false)" | grep -q '"block"' \
     && AG="$AG,fires-even-though-the-turn-did-ask"
+  # ONE ROUND OF GRACE, and it is not a courtesy. Reported from a session that counted its
+  # own day: four times it asked through the tool and then, in the NEXT turn, reported the
+  # answers and listed what still sat with the user. That shape is a report about a question
+  # already put through the right channel, not a handover, and without this the guard would
+  # fire roughly once per question round. A guard with that rate is switched off within a day.
+  # Purely formal, same signal as before, moved back one turn: no content is inspected.
+  { python3 -c 'import json; print(json.dumps({"type":"user","message":{"role":"user","content":"frage"}}))'
+    python3 -c 'import json; print(json.dumps({"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","name":"AskUserQuestion","input":{}}]}}))'
+    python3 -c 'import json; print(json.dumps({"type":"user","message":{"role":"user","content":"antwort"}}))'
+    printf '%s\n' "$(_ag_msg "$HANDOFF")"
+  } > "$TMP/ag-after-ask.jsonl"
+  printf '%s' "$(_ag_run "$TMP/ag-after-ask.jsonl" false)" | grep -q '"block"' \
+    && AG="$AG,fires-on-the-report-that-follows-an-answered-question"
+  rm -f "$LAB_AG/.claude/log/ask-guard.log"
+  printf '%s' "$(_ag_cooldown_holds "$TMP/ag-handoff.jsonl")" | grep -q '"block"' \
+    && AG="$AG,cooldown-does-not-hold-so-it-can-block-twice-in-a-row"
+  # A SUPPRESSED CHECK MUST NOT LOOK LIKE A PASSED ONE. Reported by a session that found the
+  # same shape in its own latch: silence from a cooldown and silence from a clean turn are
+  # indistinguishable from outside, so "did not fire" stops meaning anything. A latch owes
+  # three answers, yes, no, and "could not measure", and the third belongs in the log.
+  grep -q "suppressed" "$LAB_AG/.claude/log/ask-guard.log" 2>/dev/null \
+    || AG="$AG,a-cooldown-suppression-is-silent-exactly-like-a-clean-turn"
   # And it must never be able to loop: the harness sets stop_hook_active on the retry.
   printf '%s' "$(_ag_run "$TMP/ag-handoff.jsonl" true)" | grep -q '"block"' \
     && AG="$AG,can-block-its-own-retry-and-loop"

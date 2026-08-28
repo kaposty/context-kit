@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.6.10 (2026-08-28)
+
+- **The guard would have fired once per question round, which is the rate that gets a guard
+  switched off.** Reported from a session that counted its own day: four times it asked
+  through the tool and then, in the NEXT turn, reported the answers and listed what still sat
+  with the user. That shape is a report about a question already put through the right
+  channel, not a handover, and the guard as shipped could not tell the two apart. It now stays
+  silent in a turn that directly follows one containing an `AskUserQuestion` call. Same
+  signal, moved back exactly one turn, no content inspected.
+- **The gap this leaves is named in the hook rather than solved.** Only one round. If the
+  turns after that keep handing decisions over as prose, it fires again. Closing that would
+  mean counting decision points since the last answered question, which is no longer a
+  question of form, and a guard that starts reading meaning produces exactly the false alarms
+  this design exists to avoid.
+- **A suppressed check must not look like a passed one.** The cooldown was consulted before
+  the turn was examined, so a turn nobody looked at and a turn that came back clean produced
+  exactly the same nothing: "it did not fire" carried no information. Reported from a sibling
+  project that found the same shape in its own latch. The order is reversed now, the turn is
+  examined first, and a suppression is written to `.claude/log/ask-guard.log` saying the turn
+  WOULD have been sent back. A latch owes three answers, yes, no, and "I could not measure",
+  and the third one has to be visible.
+- **The check was passing its negative cases for the wrong reason.** The positive case wrote
+  the cooldown file, and the four negatives that ran within the window were silent because of
+  the cooldown rather than because of the logic. A fixture that routes around the thing under
+  test measures nothing and looks identical to a pass. The state file is removed between
+  cases now, and the cooldown gets its own case, since defeating it everywhere else would
+  otherwise leave it untested.
+
 ## 1.6.9 (2026-08-28)
 
 - **`1.6.8` was published broken, and this is the repair. Do not use `v1.6.8`.** Its tree is

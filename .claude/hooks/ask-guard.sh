@@ -49,13 +49,21 @@ TRANSCRIPT="$(printf '%s' "$STDIN_JSON" \
 command -v python3 >/dev/null 2>&1 || exit 0
 
 STATE=".claude/.ask-guard-state"
+LOG=".claude/log/ask-guard.log"
 COOLDOWN="${SESSION_LEDGER_ASK_GUARD_COOLDOWN_SEC:-60}"
 NOW="$(date +%s 2>/dev/null || echo 0)"
-if [ -f "$STATE" ]; then
-  LAST="$(cat "$STATE" 2>/dev/null || echo 0)"
-  case "$LAST" in ''|*[!0-9]*) LAST=0 ;; esac
-  [ "$((NOW - LAST))" -lt "$COOLDOWN" ] && exit 0
-fi
+
+# THE ORDER HERE IS THE POINT, and it was the other way round for one release. Checking the
+# cooldown BEFORE looking at the turn is cheaper and makes silence ambiguous: a turn nobody
+# examined and a turn that came back clean produce exactly the same nothing, so "it did not
+# fire" stops carrying information. Reported from a sibling project that found the same shape
+# in its own latch. A latch owes three answers, yes, no, and "I could not measure", and the
+# third one has to be visible somewhere. So the turn is examined first, and a suppression is
+# written to the log rather than swallowed.
+_log() {
+  mkdir -p "$(dirname "$LOG")" 2>/dev/null || return 0
+  printf '%s ask-guard %s\n' "$(date -Iseconds 2>/dev/null || date)" "$1" >>"$LOG" 2>/dev/null || true
+}
 
 VERDICT="$(python3 - "$TRANSCRIPT" 2>/dev/null <<'PY'
 import json, re, sys
@@ -89,11 +97,30 @@ for raw in lines:
     except ValueError:
         continue
 
-start = 0
-for i in range(len(records) - 1, -1, -1):
-    if is_user_prompt(records[i]):
-        start = i + 1
-        break
+bounds = [i for i, rec in enumerate(records) if is_user_prompt(rec)]
+start = bounds[-1] + 1 if bounds else 0
+
+# ONE ROUND OF GRACE, AND IT IS NOT A COURTESY. Reported from a session that counted its own
+# day: four times it asked through the tool and then, in the NEXT turn, reported the answers
+# and listed what still sat with the user. That shape is a report about a question already
+# put through the right channel, not a handover. Without this the guard fires roughly once
+# per question round, and a guard with that rate is switched off within a day. It is the same
+# signal as the one below, moved back exactly one turn, and it inspects no content.
+#
+# THE GAP IT LEAVES, named rather than solved: only ONE round. If the turn after that, and
+# the one after that, keep handing decisions over as prose, the guard fires again. Closing
+# that would mean counting decision points since the last answered question, which is no
+# longer a question of form, and a guard that starts reading meaning is the one that produces
+# the false alarms this design exists to avoid.
+if len(bounds) >= 2:
+    prev = records[bounds[-2] + 1:bounds[-1]]
+    for rec in prev:
+        if rec.get("type") != "assistant":
+            continue
+        for block in rec.get("message", {}).get("content", []) or []:
+            if isinstance(block, dict) and block.get("type") == "tool_use" \
+               and block.get("name") == "AskUserQuestion":
+                raise SystemExit
 
 texts, tools = [], []
 for rec in records[start:]:
@@ -148,7 +175,18 @@ PY
 )"
 
 [ "$VERDICT" = "BLOCK" ] || exit 0
+
+if [ -f "$STATE" ]; then
+  LAST="$(cat "$STATE" 2>/dev/null || echo 0)"
+  case "$LAST" in ''|*[!0-9]*) LAST=0 ;; esac
+  if [ "$((NOW - LAST))" -lt "$COOLDOWN" ]; then
+    _log "suppressed by cooldown ($((NOW - LAST))s since the last block, window ${COOLDOWN}s); the turn WOULD have been sent back"
+    exit 0
+  fi
+fi
+
 printf '%s' "$NOW" >"$STATE" 2>/dev/null || true
+_log "blocked: a list of decisions was handed over with no AskUserQuestion call in the turn"
 
 # The reason is the whole payload of a block: a model told only "no" repeats itself.
 python3 -c 'import json; print(json.dumps({"decision": "block", "reason": (
