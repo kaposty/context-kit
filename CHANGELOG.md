@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.6.9 (2026-08-28)
+
+- **`1.6.8` was published broken, and this is the repair. Do not use `v1.6.8`.** Its tree is
+  missing `hooks/ask-guard.sh` entirely while `hooks/hooks.json` wires it, so the plugin
+  points at a file that does not exist and five assertions are red in the published
+  repository. The kit itself was never wrong; the publication was.
+- **The cause was a derived list with a blind spot.** The publication takes its file list from
+  what the public repository already tracks, which is right for catching a forgotten edit and
+  silently wrong for a NEW file: a file that does not exist over there yet is not in
+  `ls-files`, so it is never copied. Adding a hook is exactly the case it could not do. The
+  list is now derived from both sides, the target's tracked files plus `.kit-manifest`, which
+  `sync.sh` writes from the filesystem, plus `hooks/hooks.json`. Anything not yet tracked in
+  the target is printed as `NEW` before the copy rather than assumed.
+- **Nothing in the kit's behaviour changed between `1.6.8` and `1.6.9`.** The guard, its
+  wiring, its cap and its check are the same. If you are on `1.6.7`, upgrade straight to
+  `1.6.9`.
+
 ## 1.6.8 (2026-08-28)
 
 - **Prose was measured and it was not enough, so there is a guard now.** Three releases argued
