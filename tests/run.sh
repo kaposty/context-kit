@@ -1135,6 +1135,27 @@ case "$BRIEF_OUT" in *"check the QQ-PROBE-9931 path"*) ;; *) BRIEF_PROBLEMS="$BR
                              || bad "the briefing digest missed its own probe" "$BRIEF_PROBLEMS"
 
 # ---------------------------------------------------------------------------
+echo "brief: a span stays a span in a project that has no transcript"
+# REPORTED FROM AN INSTALL ON 2026-09-08, and it is the git half of the report going silently
+# empty. `2h` is turned into a cut-off date only when a transcript exists to anchor it; without
+# one the literal string "2h" was handed on as the cut, and every commit is compared against it
+# as text. "2026-..." sorts below "2h", so everything falls out of the window and the report
+# says nothing happened while the commits sit right there. Losing the anchor costs precision,
+# not the whole git half, so the clock stands in and the header says which anchor was used.
+SPAN="$TMP/brief-span"
+mkdir -p "$SPAN/proj" "$SPAN/cfg/projects"
+( cd "$SPAN/proj" && git init -q . && git config user.email "t@example.com" \
+    && git config user.name "T" && echo x > a.txt && git add a.txt \
+    && git commit -q -m "QQ-SPAN-4417 landed" ) >/dev/null 2>&1
+SPAN_OUT="$(cd "$SPAN/proj" && CLAUDE_CONFIG_DIR="$SPAN/cfg" bash "$KIT/tools/brief-digest.sh" 2h 2>&1)"
+SPAN_PROBLEMS=""
+case "$SPAN_OUT" in *"QQ-SPAN-4417"*) ;; *) SPAN_PROBLEMS="$SPAN_PROBLEMS,commit-filtered-out-by-a-literal-span" ;; esac
+case "$SPAN_OUT" in *"explicit span 2h"*) ;; *) SPAN_PROBLEMS="$SPAN_PROBLEMS,span-reported-as-a-start-date" ;; esac
+[ -z "$SPAN_PROBLEMS" ] && SPAN_PROBLEMS="OK"
+[ "$SPAN_PROBLEMS" = "OK" ] && ok "an explicit span without a transcript still selects by date" \
+                            || bad "the span was handed to the filter as text" "$SPAN_PROBLEMS"
+
+# ---------------------------------------------------------------------------
 echo "brief: transcript time and machine time are read on one clock"
 # Transcript stamps are UTC, git output, file mtimes and the hook log are local. The digest
 # prints both in one report and COMPARES them in four further places, and until 1.6.3 it

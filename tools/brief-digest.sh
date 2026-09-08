@@ -289,10 +289,21 @@ origin = ""
 cut = ""
 if window_arg:
     d = span_to_delta(window_arg)
-    if d is not None and newest:
-        base = as_dt(newest)
-        cut = iso(base - d) if base else ""
-        origin = "explicit span %s" % window_arg
+    if d is not None:
+        # A span stays a span even with no transcript to anchor it. Until 2026-09-08 the
+        # condition read `if d is not None and newest`, so a project without a transcript fell
+        # through to the else branch and handed the literal string "2h" to the filter as a
+        # date. Every commit is compared against it as text, "2026-..." sorts below "2h", and
+        # the report said nothing happened while four commits sat inside the window. Losing
+        # the anchor costs precision, not the whole git half, and the header says which anchor
+        # was used.
+        base = as_dt(newest) if newest else None
+        if base:
+            cut = iso(base - d)
+            origin = "explicit span %s" % window_arg
+        else:
+            cut = iso(datetime.datetime.now() - d)
+            origin = "explicit span %s, no transcript, measured from the clock" % window_arg
     else:
         cut = window_arg
         origin = "explicit start %s" % window_arg

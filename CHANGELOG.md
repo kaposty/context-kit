@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.7.1 (2026-09-08)
+
+- **An explicit span silently emptied the git half of the briefing in a project with no
+  transcript.** `brief-digest.sh 2h` turns the span into a cut-off date only when a transcript
+  exists to anchor it. Without one the literal string `2h` was handed on as the cut, and the
+  commits are compared against it as text: `2026-...` sorts below `2h`, so every one of them
+  fell out of the window and the report said nothing had happened while the commits sat right
+  there. Losing the anchor costs precision, not the whole git half, so the machine clock now
+  stands in and the header names the anchor it used, `explicit span 2h, no transcript,
+  measured from the clock`.
+- **Found in an installation, not here, and that is the part worth keeping.** The fix existed
+  as a hand edit in the plugin cache and in one project, and in neither case in the delivery,
+  so every release since carried the defect and the two patched copies were invisible to
+  everything that checks. It came to light while updating that cache, when the copy turned out
+  to differ from the version it was about to be overwritten with.
+- The new assertion builds a project with a commit and no transcript at all, asks for `2h`,
+  and requires the commit to appear and the header to say `explicit span`. Seen red on both
+  halves against the shipped version. 97 assertions to 98.
+
 ## 1.7.0 (2026-09-07)
 
 - **The kit stopped taking a position on automatic compaction, and the position was the
