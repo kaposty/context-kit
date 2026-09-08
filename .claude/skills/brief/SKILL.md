@@ -123,12 +123,32 @@ waits on**, and the two cases do not look alike from where the reader sits: a de
 they can make is theirs to act on this minute, an expired VM window or a queued pipeline is
 not. A red block that does not separate the two makes the reader re-derive it every morning.
 
-`➡️ Next` is ordered by efficiency, not by importance: if one step makes another cheaper or
-unnecessary, it goes first, and the line says why in three words. **Each step also carries a
-rough effort**, in the coarsest unit that is honest: minutes, an hour, a day. At eight in the
-morning the difference between five minutes and half a day is the actual decision, and a list
-without it forces the reader to open each item to find out. Two to four steps. This is a
-recommendation, not an action.
+`➡️ Next` is the guide to the next stretch of work: it names what to do, ordered by
+efficiency rather than by importance. If one step makes another cheaper or unnecessary, it
+goes first, and the line says why in three words. **Each step also carries a rough effort**,
+in the coarsest unit that is honest: minutes, an hour, a day. At eight in the morning the
+difference between five minutes and half a day is the actual decision, and a list without it
+forces the reader to open each item to find out. This is a recommendation, not an action.
+
+**One step is one piece of work, not one command.** A chain that only runs in one order is a
+single step, named by its end state and carrying the handle the reader picks it up by: where
+the work stands now, and which file holds the parts. `Take plan-v1 from M2.3 to the end, half
+a day, the live probe in PROBE.md is the open end` is one step and still a guide. The same
+thing spread over five lines is the plan file copied into the briefing, and the plan file is
+where those five lines already live.
+
+**A step that names only a plan is an identifier standing in for the change**, the defect the
+next section bans for tickets and commits. `Finish the plan` tells the reader that a file
+exists. A step is written so the work can be started from the line itself, with at most one
+file to open, or it is not a step.
+
+**Nothing is dropped for space: whatever does not fit is counted and located**, in one line
+under the list, for example `4 more in .claude/plan-v1.md`. That is what the questions in
+step 5 already do with the ones that did not fit, and for the same reason: an invisible cut
+reads as a short list, and the reader plans a day around a list that is missing its second
+half. There is no fixed number of steps. What bounds the block is the 25 lines and the shape
+of the work behind it: past about five steps the work has more than five open fronts, and
+that is the finding, not the list.
 
 ### Form
 
@@ -201,6 +221,9 @@ dismissed, and a question asked before the report is a question asked without it
 1. Set the commit address, 2 minutes, unblocks everything else
 2. Save the ledger, 30 seconds, makes step 3 clean
 3. Run the measurement under a full window, half a day
+4. Take the hardening plan to the end, half a day, it stands at the timezone case and the
+   parts are in .claude/plan-haertung.md
+2 more steps in .claude/plan-haertung.md, both behind step 4
 ```
 
 ## Why this is not the ledger

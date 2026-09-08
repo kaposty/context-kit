@@ -5,7 +5,7 @@ by Mats Kaposty
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-blueviolet)](#install-as-a-claude-code-plugin)
 [![Tests](https://img.shields.io/github/actions/workflow/status/kaposty/context-kit/test.yml?label=tests)](https://github.com/kaposty/context-kit/actions/workflows/test.yml)
-[![Verification](https://img.shields.io/badge/verification-98%20assertions-blue)](#verify-then-prove)
+[![Verification](https://img.shields.io/badge/verification-97%20assertions-blue)](#verify-then-prove)
 
 **Ledger · Checkpoint · Guardrail**
 
@@ -78,7 +78,7 @@ session-start block becomes visible text instead of a suppressed result. So the 
 almost nothing" promise below holds with `python3` present. No Windows support outside WSL.
 
 Measured on both: macOS with the bash 3.2 it still ships, and Ubuntu 24.04 with bash 5.2 and
-Python 3.12 on arm64, 98 of 98 green in each. Both matter for a real reason: `stat -f %m` is
+Python 3.12 on arm64, 97 of 97 green in each. Both matter for a real reason: `stat -f %m` is
 mtime on BSD and mount point on GNU, and that difference shipped a silent defect once.
 
 ## Install (as a Claude Code plugin)
@@ -203,18 +203,8 @@ session in a package directory of a monorepo whose kit sits at the root, and all
 are gone, silently and with exit 0. Start from the directory that holds `.claude/`, or
 install as a plugin, which is immune because a plugin lives outside the project it serves.
 
-**One line of that block is the point:** `"DISABLE_AUTO_COMPACT": "true"`. Auto-compaction
-gives the model no turn to prepare, so this kit turns it off and makes compaction
-deliberate. A plugin cannot ship environment variables, so this stays a manual edit either
-way. Everything else has a working default.
-
-**And that line has a price, so here it is before you pay it.** Auto-compaction is the
-harness's own net for a full window. With it off, nothing compacts unless you run `/compact`,
-and a session that misses its cue runs into the wall. The kit's replacement is the self-firing
-checkpoint in `ledger-lint.sh`, and that ships **off**, because a pass that interrupts work
-nobody asked to interrupt was measured as worse than the problem. So a fresh install has the
-net removed and no substitute wired in, by design and by your choice. If you would rather be
-nudged than rely on the habit, set `SESSION_LEDGER_CHECKPOINT_TRIGGER=on` in the same breath.
+**Every key in that block has a working default,** so a plugin install that merges none of
+them still works. The env block is tuning, not setup.
 
 **The kit writes, so it needs to be allowed to write.** Two cases where it silently does
 nothing, both measured in a real project:
@@ -296,6 +286,7 @@ the session, not to the source, so add it to your `.gitignore`:
 .claude/.checkpoint-ready*
 .claude/.ledger-lint-state
 .claude/.ask-guard-state
+.claude/.write-gate-probe-state
 .claude/.checkpoint-trigger-state
 .claude/.effect-probe/
 .claude/log/
@@ -370,10 +361,10 @@ KIT=path/to/context-kit
   | while read -r f; do rm -f ".claude/$f"; done
 find .claude/skills .claude/hooks .claude/commands .claude/tools -type d -empty -delete
 rm -f .claude/.kit-manifest .claude/.checkpoint-ready* .claude/.ledger-lint-state \
-      .claude/.ask-guard-state \
+      .claude/.ask-guard-state .claude/.write-gate-probe-state \
       .claude/.checkpoint-trigger-state
-# then take the kit's hook entries and its DISABLE_AUTO_COMPACT / SESSION_LEDGER_* keys back
-# out of .claude/settings.json, and the appended block back out of CLAUDE.md
+# then take the kit's hook entries and its SESSION_LEDGER_* keys back out of
+# .claude/settings.json, and the appended block back out of CLAUDE.md
 ```
 
 What deliberately stays: `.claude/session-ledger.md`, your project state file, and
@@ -388,12 +379,12 @@ taking that path in the first place.
 Two different questions, and most tools only answer the first.
 
 ```bash
-bash tests/run.sh    # 98 assertions over the renderer, the hooks and the tools
+bash tests/run.sh    # 97 assertions over the renderer, the hooks and the tools
 ```
 
 That proves the **mechanics**: the parts behave, the budget holds, the canary is never
 printed over a damaged restore. Run it against the commit before the release shaping and many
-go red, so the net can actually fail. One of the 98 is aimed at the suite itself: a checker
+go red, so the net can actually fail. One of the 97 is aimed at the suite itself: a checker
 that dies must go red, not silently green, which is how a broken check once passed while
 measuring nothing.
 

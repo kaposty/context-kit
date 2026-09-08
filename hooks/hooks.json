@@ -4,10 +4,10 @@
     "through ${CLAUDE_PLUGIN_ROOT}, because a plugin lives outside the project it serves.",
     "",
     "ONE THING A PLUGIN CANNOT SHIP: environment variables. A plugin's settings.json only",
-    "honours a couple of keys, and env is not among them, so DISABLE_AUTO_COMPACT stays a",
-    "manual one-line edit in the project's .claude/settings.json. Every other knob has a",
-    "working default, so the plugin is useful the moment it is installed and the env block",
-    "is tuning, not setup. See README, section Install."
+    "honours a couple of keys, and env is not among them, so every SESSION_LEDGER_* knob",
+    "stays a manual edit in the project's .claude/settings.json. Each of them has a working",
+    "default, so the plugin is useful the moment it is installed and the env block is",
+    "tuning, not setup. See README, section Install."
   ],
   "hooks": {
     "SessionStart": [
@@ -56,6 +56,11 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/ask-guard.sh",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/write-gate-probe.sh",
             "timeout": 10
           }
         ]

@@ -1,5 +1,150 @@
 # Changelog
 
+## 1.7.0 (2026-09-07)
+
+- **The kit stopped taking a position on automatic compaction, and the position was the
+  larger half of what it shipped about compaction.** Removed: the `DISABLE_AUTO_COMPACT`
+  recommendation in `settings-snippet.json`, `README.md` and `skills/checkpoint/SKILL.md`,
+  the `auto_compact` key in `context-manifest.example.yaml`, the resolver `_autocompact_on`
+  in `session-start-prime.sh` together with its report and its `SESSION_LEDGER_AUTOCOMPACT_CHECK`
+  switch, and every documented claim that a running automatic compaction raises no
+  `SessionStart`. Derived rather than typed, so nothing was missed by hand:
+  `grep -rlEi 'auto.?compact|DISABLE_AUTO_COMPACT|autocompact' . --exclude-dir=.git` ran at 19
+  files and 133 lines before, and 4 files and 11 lines after, all four of them records that
+  are meant to keep naming it: this file, two internal working documents, and the workshop
+  environment of this repository.
+- **The `PreCompact` guardrail is untouched, and the wiring is the reason.** It is matched on
+  `manual` in `hooks/hooks.json` and checks the trigger a second time in its own code, so an
+  automatic compaction never reached it in the first place. What went out of it is a comment
+  claiming the automatic path is meant to be off alongside it, which was a recommendation
+  wearing the clothes of a mechanism.
+- **What this does to an install that already ran the old snippet: nothing breaks.** No hook
+  reads `DISABLE_AUTO_COMPACT` or `SESSION_LEDGER_AUTOCOMPACT_CHECK` any more, so a settings
+  file still carrying either keeps working, and the harness keeps honouring the first one on
+  its own terms. The session-start block loses its report and the cap it shares is unchanged:
+  the loaded startup case still measures 8686 characters against 10000.
+- **A removal that stops halfway now goes red, and it was seen red.** `tests/run.sh` derives
+  every `SESSION_LEDGER_*` knob the delivery documents and every knob a shipped script reads,
+  and fails on the difference. Proved against the exact defect it exists to catch: one
+  documentation line naming `SESSION_LEDGER_AUTOCOMPACT_CHECK` after its reader was gone put
+  the suite at `FAIL documented-but-unread`. Records are the one subtraction, since an entry
+  saying a knob was removed has to keep naming it. 96 assertions to 97; four went out with
+  the two blocks whose subject no longer exists, rather than being left to run against
+  nothing.
+
+- **The briefing capped its next steps at four, and that cap was never paid for.** Reported
+  from use: past four steps the block dropped the rest without saying so, and the reader
+  planned a day around a list missing its second half. "Two to four steps" arrived with the
+  first version of the skill and carried no reason beside it
+  [`git log -S"Two to four steps" -- skills/brief/SKILL.md`, one commit, `e277086`], and no
+  assertion ever held it, while the other four in the same skill names its cause, the limit of
+  `AskUserQuestion`. What replaces it is a rule about the unit rather than about the count:
+  one step is one piece of work and not one command, a chain that runs in only one order is a
+  single line named by its end state and carrying where the work stands and which file holds
+  the parts, a step that names only a plan is an identifier standing in for the change, and
+  whatever does not fit is counted and located instead of dropped. The block stays bounded by
+  the 25 lines it already had. Both carriers changed, `skills/brief/SKILL.md` and
+  `commands/brief.md`, and the check that keeps those two in step now fails on a typed count
+  and on a missing cut line, seen red on all four halves before the edit
+  (`SKILL.md-caps-the-next-steps-by-a-number`, `SKILL.md-lets-the-cut-vanish`, and the same
+  two for `brief.md`). No new assertion, so the suite stays at 97.
+
+
+## 1.6.14 (2026-09-06)
+
+- **The one fact that would have prevented the attempt lived where it is not loaded.** Plan
+  mode refuses every hand-written change to the plan file, and it is right to: that file
+  belongs to the harness, which writes it from the `ExitPlanMode` argument on approval. The
+  kit said so in exactly one place, the body of the `session-ledger` skill, and a skill body
+  is only in context when the skill is invoked. Measured 2026-09-06: a session in a fresh
+  project read the refusal as a problem with the path and went looking, having never been told
+  there was nothing to write. The primed block carries it now, so the attempt does not happen
+  rather than being refused.
+- **The block gained a fact and came out 53 characters shorter, and the cap came down with
+  it.** 1280 to 1240. The five append triggers were spelled out twice over ("a decision locked
+  (DECIDED, with what it beat)" says once what "DECIDED (with what it beat)" says), and the
+  same held for the sentence about questions. A ratchet that only ever loosens stops measuring
+  anything, so it is re-tightened after a pass like this, or the next addition spends room
+  nobody looked at.
+
+
+## 1.6.13 (2026-08-30)
+
+- **The rule said "no second route" and lost to a system reminder that says the opposite.**
+  Measured 2026-08-30, in a project running the `1.6.4` wording: a write was refused, the
+  session wrote that `Write` and `Edit` were locked and that "the harness itself points at
+  Bash", and took the heredoc. It was not wrong about the harness. `bypassPermissions` mode
+  carries a reminder asking for file changes through `sed`, heredocs or short scripts, which
+  is right for normal work and is walking around a permission decision on a refusal. A rule
+  that contradicts a system reminder without naming it loses to it, so the primed block now
+  names it, and the `session-ledger` skill carries the case. Cap 1210 to 1280.
+- **"The next turn writes" was too loose, and the sharper version is measured.** The gate is
+  bound to the assistant turn, so what matters is what actually starts a new one. A tool
+  result does not: an `AskUserQuestion` answer leaves the next write refused, three times. A
+  message from another session does not either, and that one was tested rather than assumed:
+  on 2026-08-30 a peer message reached a blocked session as an `attachment` of type
+  `queued_command` at 11:45:57, inside the running turn, and the identical write was refused
+  again at 11:47:59. What has worked, four times, is a person typing into the session while it
+  is idle. The `session-ledger` skill now says that instead of "the next turn".
+- **For the record, because it was asked: the refusals are older than every guard in this
+  kit.** Counted over every transcript on the measuring machine, refused `Write`/`Edit` calls
+  with `toolDenialKind: permission-rule`: 680 of them, the first on 2026-07-24, the heaviest
+  single day 2026-07-26 with 100. `ask-guard.sh` shipped on 2026-08-28 and the first line
+  about refused writes on 2026-08-24, five weeks after the phenomenon starts. The kit wires no
+  `PreToolUse` hook and cannot refuse a tool call at all. What changed this week is that the
+  refusal gets named instead of quietly worked around, which makes it visible rather than
+  more frequent.
+
+
+## 1.6.12 (2026-08-30)
+
+- **`hooks/write-gate-probe.sh`, and it is a measurement before it is a fix.** The harness
+  refuses `Write` and `Edit` for the rest of the turn in which a plan was approved, with
+  `toolDenialKind: permission-rule` and no cause named; `1.6.11` avoids that window by ending
+  the turn there, which costs the user one message. The better shape would be a `Stop` block
+  that drives the retry itself, and whether that works is genuinely unknown: a block ends the
+  stop and the model continues, but nothing says the continuation counts as the next turn. The
+  record cannot settle it either. Every transcript on the measuring machine was searched for a
+  `Stop hook feedback` block sitting between a `permission-rule` refusal and a write that then
+  succeeded, and there were **zero cases in either direction**, the two events have never met.
+  So this hook makes them meet, once per turn, and writes `LIFTED` or `STILL-REFUSED` to
+  `.claude/log/write-gate-probe.log`. Until that log says one of them, neither may be claimed.
+- **Narrow by construction, because rate is what gets a guard switched off.** It fires only
+  where all four hold: the turn carries an approved plan, a `Write` or `Edit` in it came back
+  `permission-rule`, nothing has written successfully since, and the stop is not itself the
+  result of a block. A human clicking "no" arrives as `user-rejected` and is left alone. Six
+  negative cases hold that rate, and all of them were seen red against a naive version that
+  blocked on every stop.
+- **The silence is answerable too.** A stand-down writes `stood down` to the log, and the stop
+  after a block writes the verdict instead of blocking again, so "it did not fire" carries
+  information rather than looking exactly like a clean turn.
+- **The shell trap that the suite caught rather than the reviewer.** An apostrophe inside a
+  quoted heredoc that sits inside a command substitution does not parse under bash 3.2, the
+  macOS default. The hook was written, read twice and looked fine; `bash -n` in the suite is
+  what found it.
+
+
+## 1.6.11 (2026-08-30)
+
+- **The refused write had one half missing, and it is the half that costs the turns: the
+  approval does not lift the gate.** `1.6.4` told the model that a refused write is plan mode
+  rather than the path, and to retry once instead of hunting for a second route. That held.
+  What it did not say is that an approved plan changes nothing about the gate, so the model
+  keeps trying to write inside the same turn and keeps being refused. Measured five times
+  across two projects and three harness versions, most recently 2026-08-30: plan approved at
+  10:01:18, `Write` refused at 10:02:25 and 10:03:57, the user asked whether the refusal was
+  intended, answered "an oversight, try again", and the identical write refused once more at
+  10:05:20, because an answer inside the turn is a tool result and not a new turn. The primed
+  block now says to end the turn at the approval instead, which avoids the window rather than
+  fighting inside it, and costs one message the user was going to send anyway. That raised
+  the block's cap from 1150 to 1210 characters, 58 of them spent here.
+- **Not built: a `Stop` guard that drives the retry itself.** It is the better shape and it is
+  unproven. Every transcript on the measuring machine was searched for a `Stop hook feedback`
+  block sitting between a `permission-rule` refusal and a write that then succeeded: zero
+  cases, in either direction. A guard nobody has seen fire is structure, and the underlying
+  refusal is a harness defect that was reported on 2026-08-28.
+
+
 ## 1.6.10 (2026-08-28)
 
 - **The guard would have fired once per question round, which is the rate that gets a guard

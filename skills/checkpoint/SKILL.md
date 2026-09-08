@@ -23,15 +23,13 @@ description: |
 
 # Checkpoint: prepare for compaction, deliberately
 
-Automatic compaction is the enemy of a clean context. It fires without warning,
-gives the model no turn to prepare, and flattens the reasoning into a summary that
-keeps roughly what happened and loses why. This skill is the answer: **you turn auto
-off, and instead fire this checkpoint by hand whenever the window is getting full,
-right before you run `/compact` yourself.**
+A compaction nobody prepared flattens the reasoning into a summary that keeps roughly
+what happened and loses why. This skill is the answer: **fire this checkpoint by hand
+whenever the window is getting full, right before you run `/compact` yourself.**
 
-The whole point is that a manual pass HAS a turn. So unlike a hook or an auto-compact,
-it can actually think: read the session, decide what matters, write it down well, and
-hand you a clean state to compact from. Quality preparation is only possible manually.
+The whole point is that a prepared pass HAS a turn. So unlike a hook, it can actually
+think: read the session, decide what matters, write it down well, and hand you a clean
+state to compact from. Quality preparation is only possible when something fires it.
 
 This does two things a raw `/compact` cannot: it makes the durable context **complete
 and current** before the summary is taken, and it keeps the **red thread** (where we
@@ -271,19 +269,10 @@ hook fires only late (best-effort) and there is no reliable PostCompact restore,
 durable carrier is the file on disk. The restore output carries a canary line; if a later
 turn is missing this reasoning and the canary is absent, read `.claude/session-ledger.md`.
 
-## Relationship to the guardrail and to auto-compaction
+## Relationship to the guardrail
 
-This skill assumes **auto-compaction is OFF** (`env.DISABLE_AUTO_COMPACT: "true"`; the
-settings key `autoCompactEnabled` exists too and is the fallback, the environment variable
-wins over it, and only `1`, `true`, `yes` and `on` count as a yes, so `0` and `false` leave
-it running), so compaction
-only ever happens when you run `/compact`, right after firing this. Nothing has to be taken
-on trust here: `session-start-prime.sh` resolves the real state once per session and says so
-when auto-compaction is still on. Turning the net off is
-a real cost: a session that misses its cue runs into a full window with nothing to catch it,
-and this kit's own catch, the self-firing checkpoint in `ledger-lint.sh`, ships off. With auto off, the
-harness shows a compact affordance as the window fills (around 50%), your cue to run this
-skill then `/compact`. The `PreCompact` guardrail (`precompact-guard.sh`) holds that
+The harness shows a compact affordance as the window fills (around 50%), your cue to run
+this skill then `/compact`. The `PreCompact` guardrail (`precompact-guard.sh`) holds that
 order: it blocks `/compact` when no checkpoint has run, and also when a marker sits over
 a ledger that is still an empty skeleton, so a checkpoint that captured nothing does not
 buy a green light. It cannot see whether this pass wrote down everything worth keeping,
@@ -301,8 +290,8 @@ guardrail refuses the compaction until something is actually there.**
 
 ## Why manual, and why now
 
-A hook cannot do this (it has no model turn and cannot judge what matters). Auto-compaction
-cannot do this (it gives no turn to prepare and cannot be steered). Only a manual, fired
-pass can read the session and curate it. So: **disable auto-compaction, and make firing
-this checkpoint the habit before every compaction.** The context system carries the state;
-this pass makes sure the state is worth carrying.
+A hook cannot do this: it has no model turn and cannot judge what matters. Neither can a
+compaction that nobody prepared, because by then there is no turn left. Only a fired pass
+can read the session and curate it. So: **make firing this checkpoint the habit before
+every compaction.** The context system carries the state; this pass makes sure the state
+is worth carrying.

@@ -187,12 +187,28 @@ of the refusals that night landed on the ledger itself (2026-08-22 02:02, 2026-0
 writes in the same turn were refused across 58 minutes, and the identical write went
 through unchanged in the turn after the next user message.
 
+**The shell is not the second route either, whatever the harness says.** In
+`bypassPermissions` mode Claude Code carries a system reminder asking for file changes
+through `sed`, heredocs or short scripts. That is right for normal work and wrong here:
+on a refusal it does not lift a lock, it walks around a permission decision. Measured
+2026-08-30: a session met the refusal, wrote that the harness itself points at Bash, and
+took the heredoc. A rule that contradicts a system reminder without naming it loses to it,
+which is why this one names it.
+
 So: **retry the same write once, and never take a second route to disk.** A retry is often
 all it takes, and not only in plan mode: measured on 2026-08-24 at 16:33:52 and 16:44:27,
 outside any plan pass, a refused write went through on the next attempt 21 and 38 seconds
 later, unchanged. If it stays refused, hold the events in your reply and end the turn
-instead of hunting; the next turn writes them in one go. Where a stop condition is running
-(`/goal` and its kind), that next turn starts by itself, so it costs the user nothing.
+instead of hunting; the next turn writes them in one go.
+
+What counts as that next turn is narrower than it looks, and guessing wrong wastes another
+quarter of an hour. A tool result does not count: an `AskUserQuestion` answer arrives inside
+the running turn and the next write is refused exactly as before, measured three times. A
+message from another session does not count either: it arrives as a queued command, measured
+2026-08-30, delivered at 11:45:57 and the identical write refused again at 11:47:59. What did
+work, four times, is a message a person typed into the session while it was idle. Whether a
+blocked stop counts is the open question `hooks/write-gate-probe.sh` exists to answer; until
+its log says so, do not assume it does.
 
 Hunting is what makes this expensive. Measured the same day: a plan approved at 18:22:47,
 then a project path, a shell redirect and a scratchpad path tried in sequence, all refused,
@@ -200,8 +216,13 @@ and the session stopped 29 minutes later to ask a question it could have avoided
 matters more than it sounds: a planning pass is the phase that produces the most `DECIDED`
 and `DROPPED` material of any, which is exactly the content the ledger exists for.
 
-**After an approval, the first act is not a write.** The plan file already exists, the
-harness wrote it, and the gate can outlast the approval for the rest of that turn.
+**After an approval, the first act is not a write, it is the end of the turn.** The plan file
+already exists, the harness wrote it, and the gate outlasts the approval for the rest of that
+turn. Measured five times across two projects and three harness versions, most recently
+2026-08-30: plan approved at 10:01:18, writes refused at 10:02:25 and 10:03:57, the user
+asked whether the refusal was intended, answered, and the identical write refused again at
+10:05:20. Ending the turn there costs one message that the user, who has just approved, was
+going to send anyway; staying in the turn has cost between 12 and 29 minutes every time.
 
 The plan itself needs no write from you. `ExitPlanMode` carries it, the harness saves it to
 `~/.claude/plans/<slug>.md` on approval and names that path in the approval message, and a

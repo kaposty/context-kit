@@ -92,18 +92,14 @@ ledger:
                                            # compact matcher fires late and is a bonus
 
 # ---------------------------------------------------------------------------
-# Compaction: manual, curated, guarded. Auto-compaction is off by design.
+# Compaction: manual, curated, guarded.
 #
-# Automatic compaction gives the model no turn to prepare and cannot be steered, so
-# it flattens reasoning into a summary that keeps what happened and loses why. The
-# alternative here: turn auto OFF, fire the `checkpoint` skill by hand before every
-# /compact (it curates the durable context and drops a freshness marker), and let a
-# PreCompact guardrail block /compact until that marker is fresh. Nothing automatic.
+# A compaction nobody prepared flattens reasoning into a summary that keeps what
+# happened and loses why. The alternative here: fire the `checkpoint` skill by hand
+# before every /compact (it curates the durable context and drops a freshness marker),
+# and let a PreCompact guardrail block /compact until that marker is fresh.
 # ---------------------------------------------------------------------------
 compaction:
-  auto_compact: false           # maps to env.DISABLE_AUTO_COMPACT:"true" in .claude/settings.json
-                                # (NOT a top-level autoCompactEnabled key; that one is not in
-                                #  the settings schema and is silently ignored)
   checkpoint:
     skill: checkpoint           # the manual "prepare compact" pass
     marker: .claude/.checkpoint-ready   # freshness proof the skill writes in phase 7

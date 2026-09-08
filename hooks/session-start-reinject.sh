@@ -9,11 +9,11 @@
 #
 # Emits the ledger after the compaction summary already exists. A pre-compaction hook
 # cannot steer the summary, it can only block compaction or run a side-effect, so the
-# ledger is written during the session and read back here. Two caveats measured live:
-# on a manual /compact this fires but a few minutes LATE (it can lose the race with the
-# next message), and on auto-compaction it does not fire at all (no SessionStart). So it
-# is best-effort; the reliable carrier is the ledger FILE on disk plus a re-read line in
-# the instruction file of the project. resume is the one path where it fires promptly.
+# ledger is written during the session and read back here. One caveat measured live: on
+# a manual /compact this fires but a few minutes LATE, so it can lose the race with the
+# next message. It is best-effort; the reliable carrier is the ledger FILE on disk plus a
+# re-read line in the instruction file of the project. resume is the one path where it
+# fires promptly.
 #
 # The budgeting rules live in ledger_render.py next to this file, shared with the prime
 # hook: sections are allocated by priority so the delta sections (VERIFIED, DROPPED)

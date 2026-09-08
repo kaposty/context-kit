@@ -19,8 +19,13 @@ user. Write no file, commit nothing, fix nothing else.
    🟢 Progress, 🟡 In progress, 🔴 Blocked, 💡 Learned, ⚠️ Open problems, ➡️ Next.
    These exact words, translated but not replaced by synonyms: a heading that moves between
    runs cannot be scanned by habit.
-   `➡️ Next` always appears and holds two to four steps in the cheapest useful order, each
-   with a rough effort in the coarsest honest unit, minutes, an hour, a day.
+   `➡️ Next` always appears. It is the guide to the next stretch of work, in the cheapest
+   useful order, each step with a rough effort in the coarsest honest unit, minutes, an hour,
+   a day. One step is one piece of work, not one command: a chain that runs in only one order
+   is a single line, named by its end state and carrying where the work stands and which file
+   holds the parts. A step that names only a plan is an identifier standing in for the change
+   and says nothing. There is no fixed number of steps, and whatever does not fit is counted
+   and located in one line under the list, never dropped.
    `🔴 Blocked` covers everything waiting on the user or on the outside world, and every line
    says which of the two, because only one of them is the reader's to act on now.
 4. **Tag every line** `[measured]` or `[read]`, so evidence and impression never share a voice.

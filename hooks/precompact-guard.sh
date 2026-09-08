@@ -18,9 +18,9 @@
 # Design choices:
 #   - FAIL-OPEN. A bug in this hook must never trap the user in a window they cannot
 #     compact. Any error path (no stat, unreadable marker, weird stdin) -> exit 0.
-#   - MANUAL only. Auto-compaction is meant to be OFF alongside this. If an "auto"
-#     trigger ever reaches here, let it through: an auto-compaction is usually a
-#     ceiling event where blocking would be worse than an unprepared summary.
+#   - MANUAL only, in the wiring and again in the code. This guard exists to make a
+#     deliberate /compact deliberate, so any other trigger is let through: a compaction
+#     nobody asked for is not a place where blocking helps.
 #   - IDLE-AWARE. The axis is not wall-clock but "did work happen since the checkpoint".
 #     If the ledger has not been written since the marker, /compact passes regardless of
 #     age (prepare at night, compact in the morning). The time window only applies once
@@ -112,9 +112,8 @@ fi
 # block below. The old block text offered `touch $MARKER`, and measured, that did not unblock
 # anything: the content check further down runs regardless of the marker, so a session with
 # genuinely nothing worth preserving stayed blocked, three touches in a row, with no working
-# way out named anywhere. With auto-compaction off there is no second route to a compaction
-# either, so the actual exit a user finds is disabling the hook. A guard whose documented
-# escape is a dead end trains people to remove the guard.
+# way out named anywhere, so the actual exit a user finds is disabling the hook. A guard
+# whose documented escape is a dead end trains people to remove the guard.
 #
 # It is read at the SHARED path too, and that is deliberate: the opt-out is a statement about
 # the PROJECT ("there is nothing here worth preserving"), not about one session, so it must

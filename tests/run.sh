@@ -399,8 +399,7 @@ _ledger_of 6500   # 30 percent over: a real overrun, must warn
 # ---------------------------------------------------------------------------
 echo "hooks: the documented escape hatch actually unblocks"
 # Regression: the block text offered `touch $MARKER`, which did not unblock, because the
-# marker was never the problem. With auto-compaction off there was no second route, so
-# the real escape people find is deleting the hook.
+# marker was never the problem, so the real escape people find is deleting the hook.
 LAB4="$TMP/lab4"; mkdir -p "$LAB4/.claude/hooks"
 cp "$KIT/hooks/precompact-guard.sh" "$KIT/hooks/ledger_render.py" "$LAB4/.claude/hooks/"
 printf '# Session Ledger\n\n## TASK\n\n## NEXT\n\n' > "$LAB4/.claude/session-ledger.md"
@@ -484,13 +483,9 @@ except Exception:
     print(-1)
 ' "$2" 2>/dev/null || echo -1
 }
-# DISABLE_AUTO_COMPACT is pinned here, and that is not decoration. This measures the tax a
-# CORRECTLY configured project pays at every session start; the auto-compaction report is a
-# fault notice, budgeted separately below. Without the pin this run inherits the ambient
-# environment, which on the author's machine has the variable set and on CI does not, so the
-# same commit would be green locally and red on ubuntu for a reason nobody would look for.
+# This measures the tax a correctly configured project pays at every session start.
 OUT="$(cd "$LAB7" && echo '{"source":"startup","session_id":"S1"}' \
-  | DISABLE_AUTO_COMPACT=true bash .claude/hooks/session-start-prime.sh 2>/dev/null)"
+  | bash .claude/hooks/session-start-prime.sh 2>/dev/null)"
 PROTO_LEN="$(_silent_json "$OUT" SessionStart)"
 [ "${PROTO_LEN:-0}" -gt 0 ] && ok "prime delivers a suppressed SessionStart result" \
                             || bad "prime output is not a suppressed JSON result" "the protocol lands in the transcript"
@@ -504,6 +499,25 @@ PROTO_LEN="$(_silent_json "$OUT" SessionStart)"
 # routes to disk in one turn, then a question to a sleeping user, while the events it was
 # holding went nowhere. Nothing in the session can derive this. Raise it again only for
 # something equally unavoidable.
+# 1280 -> 1240, and a cap that comes DOWN is the point of having one. `1.6.14` added a fact
+# (the plan file is the harness's, written from the ExitPlanMode argument) and still came out
+# 53 characters shorter, because the five append triggers were spelled out twice over: "a
+# decision locked (DECIDED, ...)" says once what "DECIDED" says. The ratchet only works if it
+# is re-tightened after a pass like that, or the next addition spends room nobody measured.
+# 1210 -> 1280 bought the shell route by name. The rule already said "no second route" and lost
+# to a system reminder that says the opposite: measured 2026-08-30, a session met the refusal,
+# wrote that the harness itself points at Bash, and took the heredoc. It was not wrong about
+# the harness. bypassPermissions mode asks for file changes through sed and heredocs, which is
+# right for normal work and is permission laundering on a refusal. A rule that contradicts a
+# system reminder without naming it loses to it, and no session can work that out from a
+# refusal that names no cause.
+# 1150 -> 1210 buys the half of the refused write that keeps costing turns: the approval
+# does not lift the gate. Measured five times across two projects and three harness versions,
+# most recently 2026-08-30, plan approved at 10:01:18 and writes refused at 10:02:25 and
+# 10:03:57; the user was then asked whether the refusal was intended, answered, and the
+# identical write was refused again at 10:05:20, because an answer inside the turn is a tool
+# result and not a new turn. Ending the turn at the approval avoids the window entirely,
+# which no session can work out from a refusal that names no cause. 58 characters.
 # 880 -> 1150 buys the one rule that had no carrier of its own. It also lives in
 # CLAUDE.example.md, which somebody has to append by hand, and in two commands, which only a
 # slash command reaches. A normal turn in a project that never appended the block has
@@ -513,8 +527,8 @@ PROTO_LEN="$(_silent_json "$OUT" SessionStart)"
 # no session can derive from anything it can see. It cost 261 characters after the wording
 # was cut twice; the whole SessionStart result is capped at 10000 and the loaded case
 # measures well under it, so this trades against reasoning only in the extreme.
-{ [ "${PROTO_LEN:-0}" -gt 0 ] && [ "$PROTO_LEN" -le 1150 ]; } \
-  && ok "the primed protocol stays under 1150 characters ($PROTO_LEN)" \
+{ [ "${PROTO_LEN:-0}" -gt 0 ] && [ "$PROTO_LEN" -le 1240 ]; } \
+  && ok "the primed protocol stays under 1240 characters ($PROTO_LEN)" \
   || bad "primed protocol too fat or unreadable" "$PROTO_LEN characters at every session start"
 
 printf '# Session Ledger\n\n## TASK\nX\n\n## DROPPED\n- PATH-A dropped: "quoted" and \\ escaped\n' \
@@ -619,80 +633,6 @@ case "$(_lint_for '')" in
 esac
 [ -z "$OW_PROBLEMS" ] && ok "the size warning reaches the owner, and asks a stranger to settle ownership first" \
   || bad "the lint misjudges who owns the ledger" "${OW_PROBLEMS#,}"
-
-# ---------------------------------------------------------------------------
-echo "hooks: a session is told when auto-compaction can still fire"
-# The PreCompact guardrail is wired to the `manual` matcher [hooks/hooks.json], so an
-# AUTOMATIC compaction never reaches it: no checkpoint, no notice, and the reasoning goes
-# through the summariser unprepared. The whole kit assumes DISABLE_AUTO_COMPACT is set, a
-# plugin cannot ship an `env` block, and nothing told anyone when it was missing. Measured
-# on the author's own machine 2026-08-17: the global settings had no `env` block at all
-# while the kit had been assuming otherwise for three days.
-#
-# THE VALUE DECIDES, NOT THE PRESENCE. The harness accepts only 1/true/yes/on, lowercased
-# and trimmed [verified in the 2.1.220 binary: `function Yt(e){...return
-# ["1","true","yes","on"].includes(t)}` guarding `if(Yt(process.env.DISABLE_AUTO_COMPACT))
-# return!1`]. So `0`, `false`, `off` and a typo all leave auto-compaction ON while reading
-# to a human like the opposite. A check for "is it set" would go green on every one of them.
-#
-# The lab is hermetic on purpose: CLAUDE_CONFIG_DIR is pointed at an empty directory and
-# both variables are stripped, because this suite runs inside a session that sets
-# DISABLE_AUTO_COMPACT itself. Without that, every case here would inherit the answer.
-LAB_AC="$TMP/lab-autocompact"; mkdir -p "$LAB_AC/.claude/hooks" "$LAB_AC/cfg"
-cp "$KIT/hooks/session-start-prime.sh" "$KIT/hooks/ledger_render.py" "$LAB_AC/.claude/hooks/"
-printf '# L\n\n## TASK\nx\n' > "$LAB_AC/.claude/session-ledger.md"
-_ac_out() {   # args: zero or more VAR=VALUE -> raw hook output
-  (cd "$LAB_AC" && echo '{"source":"startup","session_id":"S1"}' \
-    | env -u DISABLE_AUTO_COMPACT -u DISABLE_COMPACT \
-          CLAUDE_CONFIG_DIR="$LAB_AC/cfg" SESSION_LEDGER_KIT_INTEGRITY=off "$@" \
-      bash .claude/hooks/session-start-prime.sh 2>/dev/null)
-}
-_ac() { case "$(_ac_out "$@")" in *"Auto-compaction is on"*) echo warn ;; *) echo silent ;; esac; }
-
-AC_PROBLEMS=""
-[ "$(_ac)" = warn ] || AC_PROBLEMS="$AC_PROBLEMS,silent-when-the-variable-is-missing"
-for v in 1 true yes on TRUE " On "; do
-  [ "$(_ac "DISABLE_AUTO_COMPACT=$v")" = silent ] \
-    || AC_PROBLEMS="$AC_PROBLEMS,warns-although-[$v]-really-disables-it"
-done
-for v in 0 false off no ture "" " "; do
-  [ "$(_ac "DISABLE_AUTO_COMPACT=$v")" = warn ] \
-    || AC_PROBLEMS="$AC_PROBLEMS,silent-although-[$v]-leaves-it-on"
-done
-[ -z "$AC_PROBLEMS" ] && ok "the report follows the value, not the presence of the variable" \
-  || bad "auto-compaction check misreads the value" "${AC_PROBLEMS#,}"
-
-# The other two doors. Warning against a state that somebody already closed by another route
-# is how a report earns its way into the ignored pile, and this one has exactly two: the
-# `autoCompactEnabled` setting (default true, so absence is NOT a closed door) and
-# DISABLE_COMPACT, which switches compaction off altogether and is read as plain truthiness.
-AC_DOORS=""
-printf '{"autoCompactEnabled": false}\n' > "$LAB_AC/.claude/settings.json"
-[ "$(_ac)" = silent ] || AC_DOORS="$AC_DOORS,false-alarm-against-the-settings-key"
-printf '{ "autoCompactEnabled" : true }\n' > "$LAB_AC/.claude/settings.json"
-[ "$(_ac)" = warn ] || AC_DOORS="$AC_DOORS,swallowed-by-a-settings-key-that-says-on"
-printf '{"permissions":{"allow":[]}}\n' > "$LAB_AC/.claude/settings.json"
-[ "$(_ac)" = warn ] || AC_DOORS="$AC_DOORS,absent-key-mistaken-for-a-closed-door"
-rm -f "$LAB_AC/.claude/settings.json"
-printf '{"autoCompactEnabled": false}\n' > "$LAB_AC/cfg/settings.json"
-[ "$(_ac)" = silent ] || AC_DOORS="$AC_DOORS,ignores-the-user-level-settings-file"
-rm -f "$LAB_AC/cfg/settings.json"
-[ "$(_ac "DISABLE_COMPACT=1")" = silent ] || AC_DOORS="$AC_DOORS,false-alarm-while-compaction-is-off-entirely"
-[ "$(_ac "SESSION_LEDGER_AUTOCOMPACT_CHECK=off")" = silent ] || AC_DOORS="$AC_DOORS,off-switch-does-not-switch-it-off"
-[ -z "$AC_DOORS" ] && ok "no alarm when another door already closed it, no silence when none did" \
-  || bad "auto-compaction check ignores the other two doors" "${AC_DOORS#,}"
-
-# A report nobody can act on is worse than none: it has to carry the key. The budget is the
-# second half, because this rides in the same 10000-character SessionStart result as the
-# restore, and a fault report that squeezes out the reasoning defeats its own purpose.
-AC_WARN="$(_ac_out)"
-AC_QUIET="$(_ac_out DISABLE_AUTO_COMPACT=true)"
-AC_DELTA=$(( ${#AC_WARN} - ${#AC_QUIET} ))
-AC_TEXT=""
-case "$AC_WARN" in *DISABLE_AUTO_COMPACT*) AC_TEXT="named" ;; esac
-{ [ "$AC_TEXT" = named ] && [ "$AC_DELTA" -gt 0 ] && [ "$AC_DELTA" -le 700 ]; } \
-  && ok "the report names the key it wants set and costs $AC_DELTA characters, only when it fires" \
-  || bad "auto-compaction report unusable or too fat" "key=${AC_TEXT:-missing} delta=$AC_DELTA characters"
 
 # ---------------------------------------------------------------------------
 echo "hooks: the checkpoint fires itself before the guardrail has to block"
@@ -918,8 +858,8 @@ for d, pat in (("hooks", r"\.(sh|py)$"), ("tools", r"\.sh$")):
             # Configuration owned by whoever installs the kit, same category as the four
             # directories above and exempt for the same reason: they version it themselves,
             # and the README tells them to edit it BY HAND. No script here writes either
-            # file, they are only read (the auto-compaction check in session-start-prime.sh
-            # has to know whether `autoCompactEnabled` closed the door already). Named
+            # file, they are only read (session-start-prime.sh parses them to spot invalid
+            # JSON and a project that wires the same hooks twice). Named
             # explicitly rather than covered by a pattern, so a hook that starts WRITING
             # settings shows up as the different problem it would be.
             # NO APOSTROPHE ANYWHERE IN THIS HEREDOC. It sits inside "$( ... )", and there a
@@ -1635,50 +1575,54 @@ done
                                || bad "an instruction still guesses where the tools live" "$RESOLVE_PROBLEMS"
 
 # ---------------------------------------------------------------------------
-echo "settings: no denial of a key that exists, and the switch names its cost"
-# Two separate defects lived in the same sentence, in the files that teach the method.
-# (1) Three places said `autoCompactEnabled` is not a real key and is silently ignored.
-# Measured with `strings` on the installed binary: the schema carries it as an optional
-# boolean, and the resolution is `if (DISABLE_AUTO_COMPACT) return false; return
-# autoCompactEnabled ?? true`. The recommendation was right, the reason was invented, and an
-# invented reason is what a reader repeats.
-# (2) The kit asks you to switch off the harness's own net for a full window and used to say
-# nothing about what that costs, while its own replacement net ships off. A switch whose
-# downside is undocumented is a trap for the person who trusts the document.
-AC_PROBLEMS=""
-# Self-probe first. A grep that errors out prints nothing and reads exactly like a clean
-# result, so both patterns are fired at a sentence they MUST match before they are trusted
-# on real files. Not hypothetical: the first version of the second pattern used a repetition
-# of 1200, which BSD grep refuses past 255, and the check went green while measuring nothing.
-printf 'the autoCompactEnabled key does not exist in the schema' \
-  | grep -qiE "autoCompactEnabled.{0,140}(does not exist|is not a real|not a real settings key|silently ignored)" \
-  || AC_PROBLEMS="$AC_PROBLEMS,denial-pattern-does-not-match-a-known-denial"
-printf 'a session that misses its cue runs into the wall' \
-  | grep -qiE "runs into (a|the) (wall|full window)|net removed|no substitute" \
-  || AC_PROBLEMS="$AC_PROBLEMS,cost-pattern-does-not-match-a-known-cost-sentence"
-for f in settings-snippet.json skills/checkpoint/SKILL.md skills/session-ledger/SKILL.md \
-         commands/checkpoint.md README.md GUIDE.md CLAUDE.example.md; do
-  [ -f "$KIT/$f" ] || continue
-  # Newlines folded, because in settings-snippet.json the claim is split across two array
-  # entries and a line-wise grep walks straight past it.
-  BLOB="$(tr '\n' ' ' < "$KIT/$f")"
-  printf '%s' "$BLOB" \
-    | grep -qiE "autoCompactEnabled.{0,140}(does not exist|is not a real|not a real settings key|silently ignored)" \
-    && AC_PROBLEMS="$AC_PROBLEMS,$f-denies-a-key-that-exists"
-  case "$f" in
-    settings-snippet.json|skills/checkpoint/SKILL.md)
-      printf '%s' "$BLOB" | grep -q "DISABLE_AUTO_COMPACT" || continue
-      # Presence in the file, not proximity to the switch: BSD grep caps a repetition at 255,
-      # so the window that would express "near it" cannot be written portably. Found that the
-      # honest way, by writing `.{0,1200}` first and watching grep error out into a green.
-      printf '%s' "$BLOB" \
-        | grep -qiE "runs into (a|the) (wall|full window)|net removed|no substitute" \
-        || AC_PROBLEMS="$AC_PROBLEMS,$f-recommends-the-switch-without-its-cost" ;;
-  esac
-done
-[ -z "$AC_PROBLEMS" ] && AC_PROBLEMS="OK"
-[ "$AC_PROBLEMS" = "OK" ] && ok "auto-compaction is described as it actually resolves" \
-                          || bad "the kit states something about settings that is not true" "$AC_PROBLEMS"
+echo "docs: every knob the delivery documents is one a shipped script reads"
+# The defect this catches is a removal that stops halfway: a check and its env switch are
+# deleted, one line of documentation survives, and the kit goes on advertising a knob that
+# nothing reads. A reader who sets it gets silence, and silence is exactly what a working
+# setting also looks like. Nothing here measured that before 1.7.0, which is the release
+# that removed a knob and needed the check.
+#
+# DERIVED ON BOTH SIDES, never typed: the names come out of the documentation, the readers
+# out of the shipped scripts, and the answer is the difference between the two sets. A typed
+# list of knobs is a claim about the moment it was typed, and the entry it misses is the
+# newest one.
+#
+# CHANGELOG.md and EVALUATION.md are the one subtraction, because both are records. An
+# entry that says a knob was removed has to keep naming it, or the record stops being one.
+KNOBS="$(python3 - "$KIT" <<'PY'
+import os, re, sys
+kit = sys.argv[1]
+PAT = re.compile(r"SESSION_LEDGER_[A-Z0-9_]+")
+def names(paths):
+    out = set()
+    for p in paths:
+        with open(p, encoding="utf-8", errors="replace") as fh:
+            out |= set(PAT.findall(fh.read()))
+    return out
+def tree(*dirs):
+    for d in dirs:
+        for root, _, fs in os.walk(os.path.join(kit, d)):
+            for f in fs:
+                if f != ".DS_Store":
+                    yield os.path.join(root, f)
+docs = [os.path.join(kit, f) for f in
+        ("README.md", "GUIDE.md", "settings-snippet.json",
+         "context-manifest.example.yaml", "CLAUDE.example.md")
+        if os.path.isfile(os.path.join(kit, f))]
+docs += list(tree("skills", "commands"))
+documented = names(docs)
+# Self-probe before the difference is trusted. An empty result has two causes, no dangling
+# knob and a pattern that matched nothing at all, and only one of them is good news.
+if "SESSION_LEDGER_PROJECT_STATE" not in documented:
+    print("the-pattern-finds-no-knob-that-is-certainly-there")
+    raise SystemExit
+read = names(tree("hooks", "tools"))
+dangling = sorted(documented - read)
+print(",".join("documented-but-unread:" + k for k in dangling) if dangling else "OK")
+PY
+)"
+[ "$KNOBS" = "OK" ] && ok "every documented env knob is read by a script that ships" \
+                    || bad "the docs advertise a knob nothing reads" "$KNOBS"
 
 # ---------------------------------------------------------------------------
 echo "install: the printed blocks warn, install and uninstall when actually run"
@@ -1785,7 +1729,7 @@ echo "brief: skill and command agree on the blocks, and on their order"
 # that fell out of step between skill and command, so the check is generalised here rather
 # than repeated by hand.
 BLOCK_PROBLEMS="$(python3 - "$KIT" <<'PY'
-import os, sys
+import os, re, sys
 kit = sys.argv[1]
 order = ["\U0001F7E2", "\U0001F7E1", "\U0001F534", "\U0001F4A1", "⚠", "➡"]
 names = ["Progress", "In progress", "Blocked", "Learned", "Open problems", "Next"]
@@ -1807,6 +1751,16 @@ for rel in ("skills/brief/SKILL.md", "commands/brief.md"):
     # reported as numbers, so the reader had to leave the report to learn what happened.
     if "identifier stand in" not in text:
         bad.append("%s-misses-the-identifier-rule" % os.path.basename(rel))
+    # The next-steps block is a guide to the next stretch of work, and a typed ceiling on it
+    # made the briefing drop what did not fit, silently. Reported from use on 2026-09-08. The
+    # ceiling itself was never paid for: "two to four steps" arrived with the first version of
+    # the skill [git log -S, one commit] and no assertion ever held it, while the block below
+    # it, the questions in step 5, has always had to name what it cut. Both carriers now say
+    # the same thing, and neither may grow a count again.
+    if re.search(r"two to four", text, re.I):
+        bad.append("%s-caps-the-next-steps-by-a-number" % os.path.basename(rel))
+    if "does not fit is counted" not in text:
+        bad.append("%s-lets-the-cut-vanish" % os.path.basename(rel))
 print(",".join(bad) if bad else "OK")
 PY
 )"
@@ -2146,7 +2100,7 @@ cp "$KIT/hooks/session-start-prime.sh" "$KIT/hooks/session-start-reinject.sh" \
 printf '# L\n\n## TASK\nx\n' > "$LAB_SN/.claude/session-ledger.md"
 _says_marker() {   # $1 = hook, $2 = source -> yes | no
   OUT="$(cd "$LAB_SN" && printf '{"source":"%s","session_id":"SID-42"}' "$2" \
-    | DISABLE_AUTO_COMPACT=true SESSION_LEDGER_KIT_INTEGRITY=off bash ".claude/hooks/$1" 2>/dev/null)"
+    | SESSION_LEDGER_KIT_INTEGRITY=off bash ".claude/hooks/$1" 2>/dev/null)"
   case "$OUT" in *".checkpoint-ready.SID-42"*) echo yes ;; *) echo no ;; esac
 }
 SN_PROBLEMS=""
@@ -2270,7 +2224,7 @@ _dw() {   # args: <hook to run: cache|local> then zero or more VAR=VALUE -> warn
   # sentence is testing the sentence.
   rm -f "$LAB_DW/proj/.claude/log/session-ledger-hook.log"
   (cd "$LAB_DW/proj" && echo '{"source":"startup","session_id":"S1"}' \
-        | env DISABLE_AUTO_COMPACT=true CLAUDE_CONFIG_DIR="$LAB_DW/cfg" \
+        | env CLAUDE_CONFIG_DIR="$LAB_DW/cfg" \
               SESSION_LEDGER_KIT_INTEGRITY=off "$@" bash "$_SCRIPT" >/dev/null 2>&1)
   grep -q 'double wiring reported' "$LAB_DW/proj/.claude/log/session-ledger-hook.log" 2>/dev/null \
     && echo warn || echo silent
@@ -2327,7 +2281,7 @@ cp "$KIT/hooks/session-start-prime.sh" "$LAB_BJ/proj/.claude/hooks/"
 printf '# L\n\n## TASK\nx\n' > "$LAB_BJ/proj/.claude/session-ledger.md"
 _bj() {   # -> raw output of the plugin-side hook against the project
   (cd "$LAB_BJ/proj" && echo '{"source":"startup","session_id":"S1"}' \
-    | env DISABLE_AUTO_COMPACT=true CLAUDE_CONFIG_DIR="$LAB_BJ/cfg" \
+    | env CLAUDE_CONFIG_DIR="$LAB_BJ/cfg" \
           SESSION_LEDGER_KIT_INTEGRITY=off \
       bash "$LAB_BJ/cache/hooks/session-start-prime.sh" 2>/dev/null)
 }
@@ -2390,7 +2344,7 @@ json.dump({"hooks": {"SessionStart": [
     open(sys.argv[1], "w"))
 PJ
 WC_OUT="$(cd "$LAB_WC/proj" && echo '{"source":"startup","session_id":"S1"}' \
-  | env DISABLE_AUTO_COMPACT=true CLAUDE_CONFIG_DIR="$LAB_WC/cfg" SESSION_LEDGER_KIT_INTEGRITY=off \
+  | env CLAUDE_CONFIG_DIR="$LAB_WC/cfg" SESSION_LEDGER_KIT_INTEGRITY=off \
     bash "$LAB_WC/cache/hooks/session-start-prime.sh" 2>/dev/null)"
 WC_PROBLEMS=""
 case "$WC_OUT" in *"wired more than once"*) : ;; *) WC_PROBLEMS="$WC_PROBLEMS,stopped-reporting-a-real-double-wiring" ;; esac
@@ -2520,7 +2474,7 @@ printf '# L\n\n## TASK\nx\n' > "$LAB_NA/proj/.claude/session-ledger.md"
 _na_log() {   # args: script path -> the hook log after one run
   rm -f "$LAB_NA/proj/.claude/log/session-ledger-hook.log"
   (cd "$LAB_NA/proj" && echo '{"source":"startup","session_id":"S1"}' \
-    | env DISABLE_AUTO_COMPACT=true CLAUDE_CONFIG_DIR="$LAB_NA/cfg" bash "$1" >/dev/null 2>&1)
+    | env CLAUDE_CONFIG_DIR="$LAB_NA/cfg" bash "$1" >/dev/null 2>&1)
   cat "$LAB_NA/proj/.claude/log/session-ledger-hook.log" 2>/dev/null
 }
 NA_PROBLEMS=""
@@ -2559,7 +2513,7 @@ printf '# Mine\n\n## TASK\nZX-PATH-OK carrier under a custom path\n\n## DECIDED\
 printf '# Theirs\n\n## TASK\nthe default carrier nobody should read here\n' > "$LAB_LP/.claude/session-ledger.md"
 _lp() {   # args: hook, stdin json -> output
   (cd "$LAB_LP" && printf '%s' "$2" \
-    | env DISABLE_AUTO_COMPACT=true CLAUDE_CONFIG_DIR="$LAB_LP/cfg" \
+    | env CLAUDE_CONFIG_DIR="$LAB_LP/cfg" \
           SESSION_LEDGER_KIT_INTEGRITY=off SESSION_LEDGER_FILE="$ALT" \
       bash ".claude/hooks/$1" 2>/dev/null)
 }
@@ -2593,7 +2547,7 @@ case "$GUARD_OUT" in
 esac
 # Unset must behave exactly as it always did, or this knob is a migration and not an addition.
 DEFAULT_OUT="$(cd "$LAB_LP" && printf '%s' '{"source":"startup","session_id":"S1"}' \
-  | env DISABLE_AUTO_COMPACT=true CLAUDE_CONFIG_DIR="$LAB_LP/cfg" SESSION_LEDGER_KIT_INTEGRITY=off \
+  | env CLAUDE_CONFIG_DIR="$LAB_LP/cfg" SESSION_LEDGER_KIT_INTEGRITY=off \
     bash .claude/hooks/session-start-prime.sh 2>/dev/null)"
 case "$DEFAULT_OUT" in
   *"the default carrier nobody should read here"*) : ;;
@@ -2626,7 +2580,7 @@ printf '# Mine\n\n## TASK\nZX-AUTO-OK derived carrier\n' > "$LAB_AU/.claude/sess
 printf '# Theirs\n\n## TASK\nthe shared carrier nobody should read here\n' > "$LAB_AU/.claude/session-ledger.md"
 _au() {   # args: hook, json -> output including stderr
   ( cd "$LAB_AU" && printf '%s' "$2" \
-    | env DISABLE_AUTO_COMPACT=true CLAUDE_CONFIG_DIR="$LAB_AU/cfg" \
+    | env CLAUDE_CONFIG_DIR="$LAB_AU/cfg" \
           SESSION_LEDGER_KIT_INTEGRITY=off SESSION_LEDGER_FILE=auto \
       bash ".claude/hooks/$1" ) 2>&1
 }
@@ -2660,7 +2614,7 @@ esac
 # And an explicit path still wins, so `auto` is one value of the variable and not a mode switch
 # that swallows it.
 case "$( ( cd "$LAB_AU" && printf '{"source":"startup","session_id":"S9"}' \
-  | env DISABLE_AUTO_COMPACT=true SESSION_LEDGER_KIT_INTEGRITY=off \
+  | env SESSION_LEDGER_KIT_INTEGRITY=off \
         SESSION_LEDGER_FILE=".claude/session-ledger.S1.md" \
     bash .claude/hooks/session-start-prime.sh ) 2>&1 )" in
   *ZX-AUTO-OK*) : ;; *) AU_PROBLEMS="$AU_PROBLEMS,an-explicit-path-stopped-working" ;;
@@ -2686,7 +2640,7 @@ cp "$KIT/hooks/session-start-prime.sh" "$KIT/hooks/ledger_render.py" "$LAB_UN/.c
 _un() {   # args: ledger head -> raw hook output
   printf '%s\n\n## TASK\nsomebody elses task\n' "$1" > "$LAB_UN/.claude/session-ledger.md"
   (cd "$LAB_UN" && echo '{"source":"startup","session_id":"MINE-1"}' \
-    | env DISABLE_AUTO_COMPACT=true CLAUDE_CONFIG_DIR="$LAB_UN/cfg" \
+    | env CLAUDE_CONFIG_DIR="$LAB_UN/cfg" \
           SESSION_LEDGER_KIT_INTEGRITY=off \
       bash .claude/hooks/session-start-prime.sh 2>/dev/null)
 }
@@ -2744,7 +2698,7 @@ _rj_run() {   # args: stamp line, source -> payload in RJ_OUT, last log line in 
   printf '# Session Ledger\n%s\n\n## TASK\nZX-RJ-OK somebody elses contract work\n\n## DECIDED\n- a decision worth keeping\n' \
     "$1" > "$LAB_RJ/.claude/session-ledger.md"
   RJ_OUT="$( ( cd "$LAB_RJ" && printf '{"source":"%s","session_id":"MINE-1"}' "$2" \
-    | env DISABLE_AUTO_COMPACT=true CLAUDE_CONFIG_DIR="$LAB_RJ/cfg" \
+    | env CLAUDE_CONFIG_DIR="$LAB_RJ/cfg" \
           SESSION_LEDGER_KIT_INTEGRITY=off \
       bash .claude/hooks/session-start-reinject.sh ) 2>/dev/null )"
   RJ_LOG="$(tail -1 "$LAB_RJ/.claude/log/session-ledger-hook.log" 2>/dev/null)"
@@ -2773,7 +2727,7 @@ case "$RJ_LOG" in *foreign=0*) : ;; *) RJ_PROBLEMS="$RJ_PROBLEMS,nagged-about-an
 # With no id there is nobody to compare against, so it decides nothing rather than guessing.
 rm -f "$LAB_RJ/.claude/log/session-ledger-hook.log"
 ( cd "$LAB_RJ" && printf '{"source":"resume"}' \
-  | env DISABLE_AUTO_COMPACT=true CLAUDE_CONFIG_DIR="$LAB_RJ/cfg" \
+  | env CLAUDE_CONFIG_DIR="$LAB_RJ/cfg" \
         SESSION_LEDGER_KIT_INTEGRITY=off \
     bash .claude/hooks/session-start-reinject.sh ) >/dev/null 2>&1
 case "$(tail -1 "$LAB_RJ/.claude/log/session-ledger-hook.log" 2>/dev/null)" in
@@ -2906,9 +2860,9 @@ echo "hooks: the protocol says what to do when the harness refuses the write"
 LAB_PM="$TMP/labpm"; mkdir -p "$LAB_PM/.claude/hooks"
 cp "$KIT/hooks/session-start-prime.sh" "$KIT/hooks/ledger_render.py" \
    "$KIT/hooks/kit_integrity.py" "$LAB_PM/.claude/hooks/"
-# The loaded case, not a fixture: every section full, a foreign owner so the task check is
-# raised too, and auto-compaction left on so its report rides along. That is the largest
-# block this hook ever emits, and it is the one the cap has to hold.
+# The loaded case, not a fixture: every section full and a foreign owner, so the task check
+# is raised too. That is the largest block this hook ever emits, and it is the one the cap
+# has to hold.
 python3 - "$LAB_PM/.claude/session-ledger.md" <<'PY'
 import sys
 body = "# Session Ledger\n_session: SOMEONE-ELSE_\n\n"
@@ -2934,6 +2888,24 @@ case "$PM_CTX" in *"lan mode"*) PM_SAYS="names-it" ;; esac
 # 21 and 38 seconds later.
 case "$PM_CTX" in *"retry"*|*"Retry"*) ;; *) PM_SAYS="" ;; esac
 case "$PM_CTX" in *"route"*) ;; *) PM_SAYS="" ;; esac
+# And the approval, because that is where it keeps costing turns: measured five times now,
+# most recently 2026-08-30 in another project on this machine, where a plan approved at
+# 10:01:18 was followed by writes refused at 10:02:25, 10:03:57 and, after the user had
+# answered a question about it, again at 10:05:20. The window is avoidable rather than
+# survivable: end the turn at the approval and the next turn writes.
+case "$PM_CTX" in *"approval"*) ;; *) PM_SAYS="" ;; esac
+# And the shell route by name, because the rule lost to it in the field. Measured 2026-08-30
+# in a project running the 1.6.4 wording: the write was refused, the session wrote "Write and
+# Edit are locked in this session; the harness itself points at Bash" and took the heredoc.
+# It is not wrong about the harness: bypassPermissions mode carries a system reminder that
+# asks for file changes through sed and heredocs. A rule that contradicts a system reminder
+# without naming it loses, so this one names it.
+case "$PM_CTX" in *"heredoc"*) ;; *) PM_SAYS="" ;; esac
+# And the write that never needed to happen. The plan file belongs to the harness, which
+# writes it from the ExitPlanMode argument, and plan mode refuses every attempt to write it
+# by hand. Measured 2026-09-06: a session met that refusal in a fresh project, and the fact
+# lived in exactly one place, a skill body that is only loaded when the skill is invoked.
+case "$PM_CTX" in *"ExitPlanMode"*) ;; *) PM_SAYS="" ;; esac
 [ "$PM_SAYS" = "names-it" ] \
   && ok "the protocol names the refusal and the one move that costs the turn" \
   || bad "protocol silent on a refused write" \
@@ -2955,8 +2927,9 @@ echo "hooks: a restored ledger says what to do with a blocker only the user can 
 # the block it actually receives (PM_CTX above is a rendered restore, not a source file) and
 # that the four carriers still name the tool. Whether the model then asks is unmeasured.
 BOU_PROBLEMS=""
-# Self-probe, same reason as the auto-compaction block above: a pattern that matches nothing
-# reads exactly like a clean file, so both patterns are fired at a sentence they must match.
+# Self-probe, for the reason the meta check further down exists: a pattern that matches
+# nothing reads exactly like a clean file, so both patterns are fired at a sentence they
+# must match.
 printf 'the recommendation is the first option, and its description says why' \
   | grep -qiE "recommendation .{0,80}first option" \
   || BOU_PROBLEMS="$BOU_PROBLEMS,recommendation-pattern-matches-nothing"
@@ -3148,6 +3121,101 @@ fi
 [ -z "$AG" ] && AG="OK"
 [ "$AG" = "OK" ] && ok "the guard sends back a handoff list, and stays quiet on the rest" \
                  || bad "the ask-guard does not hold" "$AG"
+
+# ---------------------------------------------------------------------------
+echo "hooks: the write-gate probe blocks once and writes down what the block did"
+# This hook is a MEASUREMENT that doubles as a fix, and the assertions below are what keeps
+# it from becoming a guard nobody has seen fire. The window it aims at is measured: between
+# 2026-08-22 and 2026-08-30, five times in two projects and across three harness versions, a
+# plan was approved and every following Write in that same turn came back
+# `toolDenialKind: permission-rule`, while the identical call landed in the next turn. What
+# is NOT measured is whether a blocked stop counts as that next turn, and the record cannot
+# say: zero co-occurrences in either direction. So the hook creates the co-occurrence once
+# per turn and logs the verdict, and these cases pin its rate while it does that.
+LAB_WG="$TMP/labwg"; rm -rf "$LAB_WG"; mkdir -p "$LAB_WG/.claude/hooks"
+cp "$KIT/hooks/write-gate-probe.sh" "$LAB_WG/.claude/hooks/"
+_wg_fixture() {   # <file> <approved yes/no> <kind> <trailing ok/none>
+  python3 - "$@" <<'PY'
+import json, sys
+path, approved, kind, trailing = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+rows = [{"type": "user", "message": {"role": "user", "content": "bau das"}}]
+if approved == "yes":
+    rows.append({"type": "attachment", "attachment": {"type": "plan_mode_exit"}})
+rows.append({"type": "assistant", "message": {"content": [
+    {"type": "tool_use", "id": "tu1", "name": "Write",
+     "input": {"file_path": "/repo/docs/plan.md", "content": "x"}}]}})
+rows.append({"type": "user", "toolDenialKind": kind, "message": {"content": [
+    {"type": "tool_result", "tool_use_id": "tu1", "is_error": True,
+     "content": "Permission to use Write has been denied."}]}})
+if trailing == "ok":
+    rows.append({"type": "assistant", "message": {"content": [
+        {"type": "tool_use", "id": "tu2", "name": "Write",
+         "input": {"file_path": "/repo/docs/plan.md", "content": "x"}}]}})
+    rows.append({"type": "user", "message": {"content": [
+        {"type": "tool_result", "tool_use_id": "tu2", "is_error": False,
+         "content": "File created successfully"}]}})
+with open(path, "w", encoding="utf-8") as fh:
+    for r in rows:
+        fh.write(json.dumps(r) + "\n")
+PY
+}
+_wg_run() {   # <transcript> <stop_hook_active true/false> -> hook stdout
+  (cd "$LAB_WG" && printf '{"transcript_path":"%s","stop_hook_active":%s}' "$1" "$2" \
+    | bash .claude/hooks/write-gate-probe.sh 2>/dev/null)
+}
+WG_PROBLEMS=""
+
+# The case it exists for.
+_wg_fixture "$LAB_WG/t-fire.jsonl" yes permission-rule none
+WG_OUT="$(_wg_run "$LAB_WG/t-fire.jsonl" false)"
+case "$WG_OUT" in *'"decision": "block"'*) ;; *) WG_PROBLEMS="$WG_PROBLEMS,does-not-fire-on-the-measured-window" ;; esac
+case "$WG_OUT" in *"/repo/docs/plan.md"*) ;; *) WG_PROBLEMS="$WG_PROBLEMS,block-does-not-name-the-write-to-retry" ;; esac
+rm -f "$LAB_WG/.claude/.write-gate-probe-state"
+
+# Everything else has to stay silent, and each of these is a rate this guard could have had.
+_wg_fixture "$LAB_WG/t-noplan.jsonl" no permission-rule none
+[ -z "$(_wg_run "$LAB_WG/t-noplan.jsonl" false)" ] || WG_PROBLEMS="$WG_PROBLEMS,fires-without-an-approved-plan"
+rm -f "$LAB_WG/.claude/.write-gate-probe-state"
+# A human clicking "no" is user-rejected, and retrying that would be arguing with the user.
+_wg_fixture "$LAB_WG/t-human.jsonl" yes user-rejected none
+[ -z "$(_wg_run "$LAB_WG/t-human.jsonl" false)" ] || WG_PROBLEMS="$WG_PROBLEMS,fires-when-the-user-said-no"
+rm -f "$LAB_WG/.claude/.write-gate-probe-state"
+# Already recovered inside the turn: there is nothing left to measure.
+_wg_fixture "$LAB_WG/t-ok.jsonl" yes permission-rule ok
+[ -z "$(_wg_run "$LAB_WG/t-ok.jsonl" false)" ] || WG_PROBLEMS="$WG_PROBLEMS,fires-after-the-write-already-landed"
+rm -f "$LAB_WG/.claude/.write-gate-probe-state"
+[ -z "$(SESSION_LEDGER_WRITE_GATE_PROBE=off _wg_run "$LAB_WG/t-fire.jsonl" false)" ] \
+  || WG_PROBLEMS="$WG_PROBLEMS,off-switch-does-not-switch-it-off"
+rm -f "$LAB_WG/.claude/.write-gate-probe-state"
+
+[ -z "$WG_PROBLEMS" ] && ok "it fires on the measured window and on nothing else" \
+  || bad "the write-gate probe has the wrong rate" "${WG_PROBLEMS#,}"
+
+# ---------------------------------------------------------------------------
+echo "hooks: the probe cannot loop, and its silence is never a missing answer"
+# The block is only half the hook. A probe that blocks and never says what happened is a
+# guard, not a measurement, and this kit has already paid once for a latch whose silence
+# carried no information: a stand-down and a clean turn have to look different in the log.
+WG2=""
+# The stop that FOLLOWS a block carries stop_hook_active, and there it must never block again.
+WG_OUT="$(_wg_run "$LAB_WG/t-fire.jsonl" true)"
+case "$WG_OUT" in *block*) WG2="$WG2,blocks-again-on-its-own-block" ;; esac
+grep -q "STILL-REFUSED" "$LAB_WG/.claude/log/write-gate-probe.log" 2>/dev/null \
+  || WG2="$WG2,no-verdict-when-the-retry-was-refused-again"
+# ... and the case the whole hook exists to find.
+WG_OUT="$(_wg_run "$LAB_WG/t-ok.jsonl" true)"
+case "$WG_OUT" in *block*) WG2="$WG2,blocks-again-on-its-own-block" ;; esac
+grep -q "LIFTED" "$LAB_WG/.claude/log/write-gate-probe.log" 2>/dev/null \
+  || WG2="$WG2,no-verdict-when-the-block-lifted-the-gate"
+# The latch, and it has to SAY that it stood down.
+_wg_run "$LAB_WG/t-fire.jsonl" false >/dev/null
+WG_OUT="$(_wg_run "$LAB_WG/t-fire.jsonl" false)"
+case "$WG_OUT" in *block*) WG2="$WG2,blocks-twice-in-one-turn" ;; esac
+grep -q "stood down" "$LAB_WG/.claude/log/write-gate-probe.log" 2>/dev/null \
+  || WG2="$WG2,stand-down-is-invisible"
+
+[ -z "$WG2" ] && ok "one block per turn, and the log carries the verdict either way" \
+  || bad "the probe cannot answer the question it was built for" "${WG2#,}"
 
 # ---------------------------------------------------------------------------
 echo "shell: every shipped shell file parses under bash 3.2 (the macOS default)"

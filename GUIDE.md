@@ -119,10 +119,9 @@ not lean on them: they aim the summary, they do not guarantee what survives.
 
 **Measured, not assumed (2026-07-23 to 07-26, real sessions):**
 
-- The reasoning survived a real auto-compaction and a "prompt too long" crash. Nothing lost.
+- The reasoning survived a real compaction and a "prompt too long" crash. Nothing lost.
 - `SessionStart` with matcher `compact` fires on a manual `/compact`, but a few minutes late,
   so it can lose the race with your next message. Best-effort, kept.
-- A running auto-compaction raises no `SessionStart` at all.
 - The silent injection was verified in the session transcript on disk: the `SessionStart`
   entry carries `content: ""` and a separate `hook_additional_context` entry carries 2664
   characters including the canary. Before the change: 2200 characters shown to the user.
@@ -144,6 +143,7 @@ Session runs ──  THE MODEL writes to .claude/session-ledger.md on the five e
    │
    ├─ HOOK  ledger-lint.sh           (Stop, after every turn, silent)
    ├─ HOOK  ask-guard.sh             (Stop, after every turn, silent unless it blocks)
+   ├─ HOOK  write-gate-probe.sh      (Stop, only after a refused write in an approved plan)
    │        ledger over budget?            -> tells the model to trim
    │        enough work since checkpoint?  -> tells the model to RUN the checkpoint
    │
@@ -178,6 +178,7 @@ moment the model reads the file again, which is exactly what the re-read line gu
 | **write the reasoning into the ledger** | **the model** | behaviour, not a call |
 | keep the ledger inside its budget | `ledger-lint.sh` (Stop), silently | Hook + model |
 | stop a turn that hands you decisions without asking | `ask-guard.sh` (Stop), sends the turn back | Hook |
+| retry a write the harness refused after a plan approval | `write-gate-probe.sh` (Stop), once, and logs what the retry did | Hook |
 | fire the checkpoint when work has piled up | `ledger-lint.sh` (Stop), **opt-in, off by default** | Hook + model |
 | fire the checkpoint when you ask for it in words | `prompt-checkpoint.sh` (UserPromptSubmit) | Hook + model |
 | **curate everything durable, set the marker** | `checkpoint` skill | Skill |
@@ -255,7 +256,7 @@ says so, but detection is not prevention.
 **Do I have to invoke the skill?** No. Hooks plus the model handle the normal case. Invoke
 `session-ledger` explicitly only to inspect, repair, or hand over.
 
-**How do I know it works here?** `bash tests/run.sh` proves the mechanics, 98 assertions, and
+**How do I know it works here?** `bash tests/run.sh` proves the mechanics, 97 assertions, and
 against the state before the release commit many of them go red, so the net can actually fail. Then run
 one real `/compact` and confirm the reasoning comes back. A design that is right in principle
 and unwired in practice preserves nothing.
@@ -274,6 +275,7 @@ and unwired in practice preserves nothing.
 | `hooks/precompact-guard.sh` | Hook | `PreCompact` manual | the only visible mechanism, and the only blocking one |
 | `hooks/ledger-lint.sh` | Hook | `Stop` | size check, silent; plus the opt-in checkpoint nudge |
 | `hooks/ask-guard.sh` | Hook | `Stop` | a list of decisions handed to you without an `AskUserQuestion` call sends the turn back |
+| `hooks/write-gate-probe.sh` | Hook | `Stop` | one retry after a write the harness refused inside an approved plan, and a verdict in `.claude/log/write-gate-probe.log` |
 | `hooks/ledger_render.py` | Library | called by both restore hooks | priority budgeting, character-safe clipping, completeness verdict |
 | `hooks/hooks.json` | Config | plugin install | the same wiring via `${CLAUDE_PLUGIN_ROOT}` |
 | `hooks/kit_integrity.py` | Library | called by the session start | reports an installation that no longer matches the manifest it shipped with |
@@ -283,7 +285,7 @@ and unwired in practice preserves nothing.
 | `context-manifest.example.yaml` | Config | read by the checkpoint | names this project's durable stores |
 | `tools/brief-digest.sh` | Tool | called by the briefing | facts from transcript, git and hook log, inside a character budget |
 | `tools/effect-probe.sh` | Tool | manual | plants a fact only the ledger could carry, then checks whether it survived a real compaction |
-| `tests/run.sh` | Tests | manual, CI | 98 assertions, no framework |
+| `tests/run.sh` | Tests | manual, CI | 97 assertions, no framework |
 
 ## 9. Why the renderer is its own file
 
