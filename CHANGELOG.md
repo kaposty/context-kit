@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.8.3 (2026-12-23)
+
+A hook wrote into the kit it runs from. CI found it on Linux, right after 1.8.2 went out.
+
+- **`ask-guard.sh` and `write-gate-probe.sh` left `hooks/__pycache__/` behind.** Since 1.8.1 both
+  import `transcript_tail.py` from beside them, and Python stores the bytecode of an import next to
+  its source. In a clone that turned `sync.sh --check` and three assertions red. The python3 of macOS
+  writes none under `-I`, so nothing showed there. Both calls carry `-B` now.
+- **The leftover cache of 1.8.1 and 1.8.2 is not reported as a deviation.** With one in the plugin and
+  one in `.claude/`, the comparison at session start named it as a differing file. Every delivered
+  file is compared as before.
+- New assertion: every hook runs under a Python that writes bytecode beside the source, on macOS too,
+  and nothing may be left behind (137 assertions).
+
+Upgrading: nothing to do in an installation. In a clone where the hooks of 1.8.1 or 1.8.2 ran on
+Linux, delete `hooks/__pycache__/` once; `sync.sh --check` names it until then.
+
 ## 1.8.2 (2026-12-23)
 
 The restore arrives again, the briefing stops measuring itself, a worktree session of the desktop

@@ -63,7 +63,8 @@ case "$STDIN_JSON" in
 esac
 
 # The turn is read the same way in both halves, so the reader is one program with a mode.
-VERDICT="$(python3 -I - "$TRANSCRIPT" "$AFTER_BLOCK" "$_SELF_DIR" 2>/dev/null <<'PY'
+# -B for the reason in ask-guard.sh: the import must not leave bytecode in the kit.
+VERDICT="$(python3 -I -B - "$TRANSCRIPT" "$AFTER_BLOCK" "$_SELF_DIR" 2>/dev/null <<'PY'
 import sys
 
 sys.path.insert(0, sys.argv[3])

@@ -5,7 +5,7 @@ type: software
 authors:
   - family-names: Kaposty
     given-names: Mats
-version: 1.8.2
+version: 1.8.3
 date-released: 2026-12-23
 url: "https://github.com/kaposty/context-kit"
 repository-code: "https://github.com/kaposty/context-kit"

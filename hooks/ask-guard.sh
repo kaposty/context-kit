@@ -69,7 +69,9 @@ _log() {
   printf '%s ask-guard %s\n' "$(date -Iseconds 2>/dev/null || date)" "$1" >>"$LOG" 2>/dev/null || true
 }
 
-VERDICT="$(python3 -I - "$TRANSCRIPT" "$_SELF_DIR" 2>/dev/null <<'PY'
+# -B because the reader is imported from beside this hook, and Python would leave its bytecode
+# there: a hook writes nothing into the kit. Under -I the environment variable does not count.
+VERDICT="$(python3 -I -B - "$TRANSCRIPT" "$_SELF_DIR" 2>/dev/null <<'PY'
 import re, sys
 
 sys.path.insert(0, sys.argv[2])

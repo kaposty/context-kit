@@ -5,7 +5,7 @@ by Mats Kaposty
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-blueviolet)](#install-as-a-claude-code-plugin)
 [![Tests](https://img.shields.io/github/actions/workflow/status/kaposty/context-kit/test.yml?label=tests)](https://github.com/kaposty/context-kit/actions/workflows/test.yml)
-[![Verification](https://img.shields.io/badge/verification-136%20assertions-blue)](#verify-then-prove)
+[![Verification](https://img.shields.io/badge/verification-137%20assertions-blue)](#verify-then-prove)
 
 **Ledger · Checkpoint · Guardrail**
 
@@ -78,9 +78,9 @@ back to a plain cut, marks itself `INCOMPLETE` instead of printing the canary, a
 session-start block becomes visible text instead of a suppressed result. So the "you see
 almost nothing" promise below holds with `python3` present. No Windows support outside WSL.
 
-Measured on macOS with the bash 3.2 it still ships, 136 of 136 green. 1.8.0 was
-also measured on Ubuntu 24.04 with bash 5.2 and Python 3.12 on arm64; 1.8.1 and 1.8.2 have
-not been yet. Both matter for a real reason: `stat -f %m` is mtime on BSD and mount point on GNU, and
+Measured on macOS with the bash 3.2 it still ships, 137 of 137 green. 1.8.0 was
+also measured on Ubuntu 24.04 with bash 5.2 and Python 3.12 on arm64. 1.8.2 failed three assertions
+on Ubuntu, all from the defect 1.8.3 repairs; 1.8.3 itself has not been measured there yet. Both matter for a real reason: `stat -f %m` is mtime on BSD and mount point on GNU, and
 that difference shipped a silent defect once.
 
 ## Install (as a Claude Code plugin)
@@ -393,12 +393,12 @@ taking that path in the first place.
 Two different questions, and most tools only answer the first.
 
 ```bash
-bash tests/run.sh    # 136 assertions over the renderer, the hooks and the tools
+bash tests/run.sh    # 137 assertions over the renderer, the hooks and the tools
 ```
 
 That proves the **mechanics**: the parts behave, the budget holds, the canary is never
 printed over a damaged restore. Run it against the commit before the release shaping and many
-go red, so the net can actually fail. One of the 136 is aimed at the suite itself: a checker
+go red, so the net can actually fail. One of the 137 is aimed at the suite itself: a checker
 that dies must go red, not silently green, which is how a broken check once passed while
 measuring nothing.
 

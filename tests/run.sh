@@ -3269,6 +3269,64 @@ INT_PROBLEMS="${INT_PROBLEMS#,}"
                            || bad "the integrity check misjudges an installation" "$INT_PROBLEMS"
 
 # ---------------------------------------------------------------------------
+echo "installation: no hook leaves a file behind in the directory it runs from"
+# Python stores the bytecode of an imported module beside its source, so the first Stop hook of
+# a session wrote `hooks/__pycache__/` into the kit. 1.8.2 went out green and CI turned red on
+# Linux, because the python3 of macOS keeps its bytecode elsewhere and writes none under `-I`.
+# So the interpreter here is told to behave like every other one, which makes this a check on
+# both platforms. `-B` has to be on the call: under `-I` the environment variable is ignored.
+#
+# The list is DERIVED: a module is every .py file the kit ships, a call is whatever imports one.
+# Then every hook runs, and for each file on that list once more with its own `-B` taken out.
+# That run has to leave the cache behind, or the hook was never reached and the first run
+# proved nothing.
+PC_LAB="$TMP/labpyc"; rm -rf "$PC_LAB"; mkdir -p "$PC_LAB/bin" "$PC_LAB/.claude"
+printf '#!/bin/sh\nexec "%s" -X pycache_prefix= "$@"\n' "$(command -v python3)" > "$PC_LAB/bin/python3"
+chmod +x "$PC_LAB/bin/python3"
+printf '{"type":"user","message":{"role":"user","content":"x"}}\n' > "$PC_LAB/t.jsonl"
+PC_FOUND="$(python3 - "$KIT" <<'PY'
+import glob, os, re, sys
+kit = sys.argv[1]
+files = [f for d in ("hooks", "tools") for f in sorted(glob.glob(os.path.join(kit, d, "*")))
+         if f.endswith((".sh", ".py"))]
+mods = "|".join(re.escape(os.path.basename(f)[:-3]) for f in files if f.endswith(".py"))
+imp = re.compile(r"\b(?:import|from)\s+(?:%s)\b" % mods)
+for f in files:
+    flags = ""
+    for n, line in enumerate(open(f, encoding="utf-8"), 1):
+        call = re.search(r"\bpython3((?:\s+-[A-Za-z]+)*)", line)
+        if call and not line.lstrip().startswith("#"):
+            flags = call.group(1)
+        if imp.search(line) and not line.lstrip().startswith("#"):
+            print("%s %s:%d" % ("safe" if "B" in flags else "WRITES", os.path.relpath(f, kit), n))
+PY
+)"
+_pc_run() {   # [file whose -B is taken out] -> what the hooks left behind
+  rm -rf "$PC_LAB/.claude"; mkdir -p "$PC_LAB/.claude"
+  cp -R "$KIT/hooks" "$KIT/tools" "$PC_LAB/.claude/"
+  find "$PC_LAB/.claude" -name __pycache__ -prune -exec rm -rf {} +
+  [ -z "${1:-}" ] || sed 's/python3 -I -B /python3 -I /' "$KIT/$1" > "$PC_LAB/.claude/$1"
+  (cd "$PC_LAB/.claude" && find hooks tools | sort) > "$PC_LAB/before"
+  for _h in "$PC_LAB"/.claude/hooks/*.sh; do
+    [ "${_h##*/}" = _hook_env.sh ] && continue
+    (cd "$PC_LAB" && printf '{"session_id":"PC","transcript_path":"%s","source":"startup","trigger":"auto","stop_hook_active":false}' "$PC_LAB/t.jsonl" \
+      | env -u PYTHONDONTWRITEBYTECODE CLAUDE_PROJECT_DIR="$PC_LAB" PATH="$PC_LAB/bin:$PATH" \
+        SESSION_LEDGER_CHECKPOINT_TRIGGER=on bash "$_h" >/dev/null 2>&1)
+  done
+  printf 'left:[%s]' "$( (cd "$PC_LAB/.claude" && find hooks tools | sort) | comm -13 "$PC_LAB/before" - | tr '\n' ' ')"
+}
+PC_PROBLEMS=""
+[ -n "$PC_FOUND" ] || PC_PROBLEMS=",no-import-of-a-kit-module-found"
+case "$PC_FOUND" in *WRITES*) PC_PROBLEMS="$PC_PROBLEMS,$(printf '%s\n' "$PC_FOUND" | sed -n 's/^WRITES /call-without-B:/p' | tr '\n' ' ')" ;; esac
+PC_LEFT="$(_pc_run)"
+[ "$PC_LEFT" = "left:[]" ] || PC_PROBLEMS="$PC_PROBLEMS,$PC_LEFT"
+for _f in $(printf '%s\n' "$PC_FOUND" | sed 's/^[^ ]* //; s/:[0-9]*$//' | sort -u); do
+  case "$(_pc_run "$_f")" in *__pycache__*) ;; *) PC_PROBLEMS="$PC_PROBLEMS,never-reached:$_f" ;; esac
+done
+[ -z "$PC_PROBLEMS" ] && ok "every hook ran and left nothing, $(printf '%s\n' "$PC_FOUND" | wc -l | tr -d ' ') importing calls carry -B" \
+  || bad "a hook writes into the installation" "${PC_PROBLEMS#,}"
+
+# ---------------------------------------------------------------------------
 echo "guard: a marker from another session does not wave this one through"
 # MEASURED IN A REPOSITORY WITH FOUR CONCURRENT SESSIONS: `.claude/.checkpoint-ready` is ONE
 # file, and two sessions reported the same marker timestamp to the second because it WAS the
@@ -3412,6 +3470,14 @@ _shadow() {   # -> "rc:<report first line>"
 SH_PROBLEMS=""
 printf 'current\n' > "$LAB_SH/proj/.claude/tools/brief-digest.sh"
 [ "$(_shadow)" = "0:0" ] || SH_PROBLEMS="$SH_PROBLEMS,identical-copy-reported-as-drift[$(_shadow)]"
+# 1.8.1 and 1.8.2 left Python's bytecode cache in the kit and in the copy. It records when its
+# source was written, so two caches of one identical file differ, and none was ever delivered.
+# The leftovers stay in place for every case below: they must not hide a real difference either.
+for _side in "$LAB_SH/cache" "$LAB_SH/proj/.claude"; do
+  mkdir -p "$_side/hooks/__pycache__"
+  printf '%s\n' "$_side" > "$_side/hooks/__pycache__/transcript_tail.cpython-314.pyc"
+done
+[ "$(_shadow)" = "0:0" ] || SH_PROBLEMS="$SH_PROBLEMS,a-leftover-bytecode-cache-reported-as-drift[$(_shadow)]"
 printf 'stale\n' > "$LAB_SH/proj/.claude/tools/brief-digest.sh"
 [ "$(_shadow)" = "4:1" ] || SH_PROBLEMS="$SH_PROBLEMS,shadowing-copy-not-reported[$(_shadow)]"
 # A file that exists only in the cache is reached through the fallback and is not shadowing

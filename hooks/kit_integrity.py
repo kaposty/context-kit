@@ -171,7 +171,10 @@ def shadow(kit_root, project_root):
         base = os.path.join(kit_root, d)
         if not os.path.isdir(base):
             continue
-        for cur, _dirs, files in os.walk(base):
+        for cur, dirs, files in os.walk(base):
+            # Bytecode the hooks of 1.8.1 and 1.8.2 left here. The interpreter wrote it, no
+            # release delivered it, and two caches of the same source differ.
+            dirs[:] = [x for x in dirs if x != "__pycache__"]
             for name in files:
                 if name in ("hooks.json", ".DS_Store"):
                     continue
