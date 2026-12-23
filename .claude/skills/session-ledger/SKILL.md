@@ -46,10 +46,11 @@ replace.
 Three facts govern the design. They are load-bearing, so verify them against your
 harness version before trusting this skill.
 
-1. **A pre-compaction hook cannot steer the summary.** It can block compaction or
-   run a side-effect. It cannot tell the summariser what to keep. There is no
-   "please preserve this" for the summary.
-2. **The only working mechanism is write-to-disk, then read back after.** A
+1. **A pre-compaction hook can steer the summary, not replace the ledger.** What it prints on
+   exit 0 becomes instructions for the summary (documentation, not measured here: Claude Code
+   hooks reference, read 2026-12-22). The kit uses that for `NEXT`, `OPEN` and `DECIDED`. An
+   instruction is still a request to a summariser, so it guarantees nothing.
+2. **The mechanism that holds is write-to-disk, then read back after.** A
    session-start hook with a `compact` source can re-inject once the summary exists,
    but only best-effort (it fires late on a manual `/compact`), so the reliable carrier
    is the file on disk plus a re-read instruction in your CLAUDE.md. A PostCompact hook
@@ -266,7 +267,8 @@ on disk instead of being truncated into nothing.
 - **Same directory, different task.** What matters is ownership, not age, and it is
   detectable: the ledger carries the id of the session that wrote it. At session start no
   prompt exists yet, so the hook cannot decide what the new task is; it restores the ledger
-  **and** says it belongs to another session, with the archive command ready. Decide on the
+  **and** says it belongs to another session, with the archive command ready. If it says **read
+  only** instead (`SESSION_LEDGER_FOREIGN=readonly`), leave the file alone. Otherwise decide on the
   first turn: same task, continue; different task, archive it first. Never append new
   reasoning to another task's ledger, a mixed ledger restores the wrong decisions after a
   compaction.

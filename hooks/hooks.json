@@ -34,7 +34,7 @@
     ],
     "PreCompact": [
       {
-        "matcher": "manual",
+        "matcher": "manual|auto",
         "hooks": [
           {
             "type": "command",
@@ -73,6 +73,18 @@
           {
             "type": "command",
             "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/prompt-checkpoint.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}\"/hooks/foreign-ledger-guard.sh",
             "timeout": 10
           }
         ]

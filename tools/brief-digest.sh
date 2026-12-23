@@ -22,16 +22,49 @@
 #   brief-digest.sh 2026-07-27   explicit start date
 #
 # Output is plain text for a model to read, capped at SESSION_LEDGER_BRIEF_BUDGET
-# characters (default 4000). Truncation is announced, never silent.
+# characters (default 16000). Truncation is announced, never silent, and it takes the oldest
+# lines: a block about what happened puts the newest first.
 
 set -uo pipefail
 
-BUDGET="${SESSION_LEDGER_BRIEF_BUDGET:-4000}"
-LEDGER=".claude/session-ledger.md"
+# 16000 and not 4000: at 4000, 156 of 163 real digests were cut [measured
+# 2026-12-22].
+BUDGET="${SESSION_LEDGER_BRIEF_BUDGET:-16000}"
+# The carrier path as the hooks resolve it, `auto` included, with the same check on the id
+# and the same fallback. A fixed path here reported the age of a file no session was using.
+LEDGER="${SESSION_LEDGER_FILE:-.claude/session-ledger.md}"
+if [ "${SESSION_LEDGER_FILE:-}" = "auto" ]; then
+  case "${CLAUDE_CODE_SESSION_ID:-}" in
+    ''|*[!a-zA-Z0-9._-]*) LEDGER=".claude/session-ledger.md" ;;
+    *) LEDGER=".claude/session-ledger.${CLAUDE_CODE_SESSION_ID}.md" ;;
+  esac
+fi
 PROJECT_STATE="${SESSION_LEDGER_PROJECT_STATE:-.claude/project-state.md}"
 HOOK_LOG=".claude/log/session-ledger-hook.log"
 PROJECTS_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"
 WINDOW_ARG="${1:-}"
+
+# WHERE THE SESSION LIVES, by the rule of the hooks. This tool runs where the last `cd` left the
+# shell, and the files the hooks keep lie in the checkout the transcript is filed under: from a
+# worktree, or out of one, it reported a ledger this session does not use. The rule is asked in
+# _hook_env.sh and not copied. It gets no session id, because with one it takes the ledger of a
+# session that moved along, and this tool writes nothing. Only these three files follow it: git and
+# the transcripts are read for the directory the digest was asked in.
+_ENV_SH="$(dirname "$0")/../hooks/_hook_env.sh"
+if [ -f "$_ENV_SH" ]; then
+  _OWN=""
+  case "${CLAUDE_CODE_SESSION_ID:-}" in
+    ''|*[!a-zA-Z0-9._-]*) ;;
+    *) _OWN="$(ls -t "$PROJECTS_DIR"/*/"$CLAUDE_CODE_SESSION_ID.jsonl" 2>/dev/null | head -1)" ;;
+  esac
+  _LIVES_IN="$(STDIN_JSON="{\"transcript_path\":\"$_OWN\",\"cwd\":\"$PWD\"}"
+               . "$_ENV_SH" >/dev/null 2>&1; pwd)"
+  if [ -n "$_LIVES_IN" ] && ! [ "$_LIVES_IN" -ef "$PWD" ]; then
+    case "$LEDGER" in /*) ;; *) LEDGER="$_LIVES_IN/$LEDGER" ;; esac
+    case "$PROJECT_STATE" in /*) ;; *) PROJECT_STATE="$_LIVES_IN/$PROJECT_STATE" ;; esac
+    HOOK_LOG="$_LIVES_IN/$HOOK_LOG"
+  fi
+fi
 
 # The transcript directory name is a lossy slug of the working directory: an underscore and
 # a slash both become a hyphen, so two different projects can map to the same name. Matching
@@ -153,7 +186,7 @@ export BRIEF_HOOK_LOG="$HOOK_LOG"
 python3 - <<'PY'
 import json, os, re, sys, datetime
 
-budget = int(os.environ.get("BRIEF_BUDGET", "4000"))
+budget = int(os.environ.get("BRIEF_BUDGET", "16000"))
 window_arg = os.environ.get("BRIEF_WINDOW_ARG", "").strip()
 files = [f for f in os.environ.get("BRIEF_TRANSCRIPTS", "").split("\n") if f.strip()]
 
@@ -250,11 +283,25 @@ def text_of(entry):
 
 # The window. An earlier run of this command is recorded in the transcript like any other
 # slash command, so the last look needs no file on disk. The current invocation is itself
-# the newest user message, so anything at or after that timestamp is this run and is
+# the newest thing a person typed, so anything at or after that timestamp is this run and is
 # excluded, otherwise the window would always be empty.
+#
+# TYPED is the word that carries it. Tool results, task notifications and compaction summaries
+# are recorded as `type: user` too, and each one after the command used to pass for a newer
+# message: the run then found its own command and took it for the previous brief, 111 times in
+# 115 real runs [measured 2026-12-22 on three projects].
+def typed(e):
+    if e.get("type") != "user" or e.get("isMeta") or e.get("isCompactSummary"):
+        return False
+    c = (e.get("message") or {}).get("content")
+    if isinstance(c, list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in c):
+        return False
+    t = text_of(e).strip()
+    return bool(t) and "<task-notification>" not in t
+
 last_user = ""
 for e in entries:
-    if e.get("type") == "user" and not e.get("isMeta"):
+    if typed(e):
         last_user = e["timestamp"]
 
 marks = []
@@ -368,8 +415,8 @@ def human_span(a, b):
 
 # Facts, gathered per class. Each class is emitted separately so the budget can drop the
 # cheap tail (prose) without ever dropping the expensive head (failures).
-user_msgs, assistant_tail, failures, denials = [], [], [], []
-started, finished, compactions = [], set(), 0
+user_msgs, assistant_tail, failures = [], [], []
+started, compactions = set(), 0
 tools = {}
 
 # WHOSE LINE IS THIS. Reported from the field on 2026-08-19: in a working copy shared by
@@ -402,7 +449,7 @@ for e in win:
     # result carries no text, so the prose branch below leaves early on exactly the entries
     # that hold the errors, and the probe caught that on its first run.
     if e.get("toolDenialKind"):
-        denials.append("%s  denied: %s" % (ts, e.get("toolDenialKind")))
+        failures.append("%s  denied: %s" % (ts, e.get("toolDenialKind")))
     m = e.get("message")
     if isinstance(m, dict) and isinstance(m.get("content"), list):
         for b in m["content"]:
@@ -416,8 +463,6 @@ for e in win:
         if not raw:
             continue
         if "<task-notification>" in raw:
-            for tid in re.findall(r"<task-id>([^<]+)</task-id>", raw):
-                finished.add(tid)
             continue
         if raw.startswith("<") and "command-name" not in raw:
             continue
@@ -431,7 +476,7 @@ for e in win:
                 name = b.get("name", "?")
                 tools[name] = tools.get(name, 0) + 1
                 if name in ("Agent", "Workflow"):
-                    started.append(b.get("id", "?"))
+                    started.add(b.get("id", "?"))
             elif b.get("type") == "text":
                 txt = " ".join((b.get("text") or "").split())
                 if len(txt) > 40:
@@ -449,7 +494,11 @@ def carrier(path):
         d = as_dt(e["timestamp"])
         if d and d > mt:
             since += 1
-    tail = " UNSAVED: %d entries of work since it was last written" % since if since else " current"
+    # Zero entries counted out of zero read is not a clean result, it is no measurement.
+    if not win:
+        tail = " NOT MEASURED: no transcript entry in the window to compare it with"
+    else:
+        tail = " UNSAVED: %d entries of work since it was last written" % since if since else " current"
     return "%s written %s,%s" % (path, mt.strftime("%Y-%m-%d %H:%M"), tail)
 
 blocks = []
@@ -483,11 +532,17 @@ blocks.append(("GIT", "\n".join(
     ["branch %s, %s uncommitted path(s)" % (os.environ.get("BRIEF_GIT_BRANCH", "?"),
                                             os.environ.get("BRIEF_GIT_DIRTY", "?"))])))
 
-blocks.append(("FAILURES", "\n".join(failures + denials) or "none recorded"))
+# NEWEST FIRST, here and in the two blocks that quote, because the budget cuts at the end. In
+# time order the cut took the latest failure and the last thing said, which is what a person
+# coming back asks for first.
+blocks.append(("FAILURES", "\n".join(reversed(failures)) or "none recorded"))
 
-pending = len(started) - len(finished)
-blocks.append(("BACKGROUND", "%d agent or workflow start(s), %d completion notice(s), %d never reported back"
-               % (len(started), len(finished), pending if pending > 0 else 0)))
+# ONLY THE STARTS. Completions are not countable from here: a notice that arrives in the middle
+# of a turn is not recorded as a user entry, and a finished shell command sends the same notice
+# as an agent. The difference of the two stood here as "never reported back" and reached a user
+# as eleven lost agents when none was missing [measured 2026-12-22].
+blocks.append(("BACKGROUND", "%d agent or workflow start call(s) in the window. Whether they came back is "
+               "not measured here." % len(started)))
 
 hook_log = os.environ.get("BRIEF_HOOK_LOG", "")
 hl = []
@@ -508,8 +563,8 @@ blocks.append(("CARRIERS", "\n".join([
 ])))
 
 blocks.append(("TOOLS", ", ".join("%s %d" % kv for kv in sorted(tools.items(), key=lambda x: -x[1])[:8]) or "none"))
-blocks.append(("YOUR MESSAGES", "\n".join(user_msgs[-25:]) or "none"))
-blocks.append(("WHAT WAS SAID", "\n".join(assistant_tail[-60:]) or "none"))
+blocks.append(("YOUR MESSAGES", "\n".join(reversed(user_msgs[-25:])) or "none"))
+blocks.append(("WHAT WAS SAID", "\n".join(reversed(assistant_tail[-60:])) or "none"))
 
 # The budget binds EVERY block, not only the tail. The first version capped the three prose
 # blocks and let the head run free, which reads as a working budget in a small project and
@@ -544,7 +599,8 @@ for i, (name, body) in enumerate(blocks):
     out.append(chunk)
     spent += len(chunk)
 
-header = "BRIEF DIGEST, facts only. Budget %d characters, used %d." % (budget, spent)
+header = ("BRIEF DIGEST, facts only. Budget %d characters, used %d. Newest first in FAILURES, "
+          "YOUR MESSAGES and WHAT WAS SAID." % (budget, spent))
 if dropped:
     header += " CUT FOR SPACE: %s. Say so in the briefing." % ", ".join(dropped)
 print(header)

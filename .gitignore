@@ -8,7 +8,7 @@
 .claude/.ledger-lint-state
 .claude/.ask-guard-state
 .claude/.write-gate-probe-state
-.claude/.checkpoint-trigger-state
+.claude/.checkpoint-trigger-state*
 # Left over from kit versions that kept the effect probe inside the project. Current ones
 # keep it outside, where the checkpoint cannot read the answers it is about to be tested on.
 .claude/.effect-probe/

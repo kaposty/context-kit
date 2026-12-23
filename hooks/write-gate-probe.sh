@@ -39,6 +39,10 @@ set -uo pipefail
 [ "${SESSION_LEDGER_WRITE_GATE_PROBE:-on}" = "off" ] && exit 0
 
 STDIN_JSON="$(cat 2>/dev/null || true)"
+# A hand ends here, and the hook goes to the project it belongs to. See _hook_env.sh.
+_SELF_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
+_ENV_SH="$(dirname "$0")/_hook_env.sh"
+[ -f "$_ENV_SH" ] && . "$_ENV_SH"
 
 TRANSCRIPT="$(printf '%s' "$STDIN_JSON" \
   | sed -n 's/.*"transcript_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
@@ -59,24 +63,17 @@ case "$STDIN_JSON" in
 esac
 
 # The turn is read the same way in both halves, so the reader is one program with a mode.
-VERDICT="$(python3 - "$TRANSCRIPT" "$AFTER_BLOCK" 2>/dev/null <<'PY'
-import json, sys
+VERDICT="$(python3 -I - "$TRANSCRIPT" "$AFTER_BLOCK" "$_SELF_DIR" 2>/dev/null <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[3])
+try:
+    from transcript_tail import NotExamined, last_turns
+except ImportError:
+    print("UNREAD transcript_tail.py is missing beside the hook")
+    raise SystemExit
 
 path, after_block = sys.argv[1], sys.argv[2] == "yes"
-
-records = []
-try:
-    with open(path, encoding="utf-8", errors="replace") as fh:
-        for raw in fh:
-            raw = raw.strip()
-            if not raw:
-                continue
-            try:
-                records.append(json.loads(raw))
-            except ValueError:
-                continue
-except OSError:
-    raise SystemExit
 
 # THE TURN IS WHAT FOLLOWS THE LAST REAL USER MESSAGE. A tool result is also typed "user",
 # so it is skipped: counting it would cut the turn at every tool call, and the approval this
@@ -91,6 +88,14 @@ def is_user_prompt(rec):
     if isinstance(content, str):
         return not content.startswith("Stop hook feedback")
     return True
+
+try:
+    records = last_turns(path, is_user_prompt, 1)
+except NotExamined as why:
+    print("UNREAD %s" % why)
+    raise SystemExit
+except OSError:
+    raise SystemExit
 
 bounds = [i for i, rec in enumerate(records) if is_user_prompt(rec)]
 start = bounds[-1] + 1 if bounds else 0
@@ -148,10 +153,21 @@ case "$VERDICT" in
     exit 0
     ;;
   BLOCK\ *) ;;
+  UNREAD\ *) _log "not examined: ${VERDICT#UNREAD }"; exit 0 ;;
   *) exit 0 ;;
 esac
 
 TARGET="${VERDICT#BLOCK }"
+# A refusal by the guard over a foreign ledger looks like the one this probe is after. It is meant,
+# and a retry is the last thing to ask for.
+if command -v _ck_protected >/dev/null 2>&1; then
+  while IFS= read -r _l; do
+    [ -n "$_l" ] && [ "$TARGET" -ef "$_l" ] || continue
+    _log "stood down: the refused write was to the ledger of another session, read only"; exit 0
+  done <<LIST
+$(_ck_protected)
+LIST
+fi
 
 # One block per turn. The state file carries the path, so a second refusal on the SAME target
 # inside the same turn is recognised as the one already probed rather than probed again.

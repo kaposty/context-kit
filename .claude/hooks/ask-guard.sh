@@ -37,6 +37,10 @@ set -uo pipefail
 [ "${SESSION_LEDGER_ASK_GUARD:-on}" = "off" ] && exit 0
 
 STDIN_JSON="$(cat 2>/dev/null || true)"
+# A hand ends here, and the hook goes to the project it belongs to. See _hook_env.sh.
+_SELF_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
+_ENV_SH="$(dirname "$0")/_hook_env.sh"
+[ -f "$_ENV_SH" ] && . "$_ENV_SH"
 
 # THE LOOP GUARD IS FIRST, before anything can fail in a way that skips it.
 case "$STDIN_JSON" in
@@ -65,19 +69,16 @@ _log() {
   printf '%s ask-guard %s\n' "$(date -Iseconds 2>/dev/null || date)" "$1" >>"$LOG" 2>/dev/null || true
 }
 
-VERDICT="$(python3 - "$TRANSCRIPT" 2>/dev/null <<'PY'
-import json, re, sys
+VERDICT="$(python3 -I - "$TRANSCRIPT" "$_SELF_DIR" 2>/dev/null <<'PY'
+import re, sys
 
-path = sys.argv[1]
-lines = []
+sys.path.insert(0, sys.argv[2])
 try:
-    with open(path, encoding="utf-8", errors="replace") as fh:
-        for raw in fh:
-            raw = raw.strip()
-            if raw:
-                lines.append(raw)
-except OSError:
+    from transcript_tail import NotExamined, last_turns
+except ImportError:
+    print("UNREAD transcript_tail.py is missing beside the hook")
     raise SystemExit
+path = sys.argv[1]
 
 # THE TURN IS WHAT FOLLOWS THE LAST REAL USER MESSAGE. A tool result is also typed "user",
 # so it is skipped: counting it would cut the turn in half at every tool call and hide the
@@ -90,12 +91,14 @@ def is_user_prompt(rec):
         return not any(b.get("type") == "tool_result" for b in content if isinstance(b, dict))
     return True
 
-records = []
-for raw in lines:
-    try:
-        records.append(json.loads(raw))
-    except ValueError:
-        continue
+# Two turns, because the grace below looks exactly one turn back.
+try:
+    records = last_turns(path, is_user_prompt, 2)
+except NotExamined as why:
+    print("UNREAD %s" % why)
+    raise SystemExit
+except OSError:
+    raise SystemExit
 
 bounds = [i for i, rec in enumerate(records) if is_user_prompt(rec)]
 start = bounds[-1] + 1 if bounds else 0
@@ -174,6 +177,7 @@ if hit:
 PY
 )"
 
+case "$VERDICT" in UNREAD\ *) _log "not examined: ${VERDICT#UNREAD }" ;; esac
 [ "$VERDICT" = "BLOCK" ] || exit 0
 
 if [ -f "$STATE" ]; then
@@ -188,12 +192,17 @@ fi
 printf '%s' "$NOW" >"$STATE" 2>/dev/null || true
 _log "blocked: a list of decisions was handed over with no AskUserQuestion call in the turn"
 
-# The reason is the whole payload of a block: a model told only "no" repeats itself.
-python3 -c 'import json; print(json.dumps({"decision": "block", "reason": (
+# The reason is the whole payload of a block: a model told only "no" repeats itself. The last
+# sentence speaks of a checkpoint, and no hook asks for one where the ledger is read only.
+RO=""; command -v _ck_readonly >/dev/null 2>&1 && _ck_readonly "$(_ck_ledger)" && RO=1
+python3 -c 'import json, sys; print(json.dumps({"decision": "block", "reason": (
   "This turn hands the user a list of things that are theirs to decide and never asks. "
   "Put them through AskUserQuestion now, before ending: at most four, the ones that hold up "
   "the most, each with your recommendation as the first option and the reason for it in that "
   "option'"'"'s description. Do not repeat the list as prose, and do not re-explain the "
   "answer you already gave. Anything the work itself settles, keep settling without asking."
-)}))' 2>/dev/null || exit 0
+  + ("" if sys.argv[1:] == ["1"] else
+  " If a checkpoint was requested at this same stop, its marker comes first: run the pass, "
+  "then ask, so that it does not wait for an answer.")
+)}))' $RO 2>/dev/null || exit 0
 exit 0

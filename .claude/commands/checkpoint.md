@@ -11,8 +11,9 @@ Nothing may be stale. Work the phases in order, each one is a quality gate:
    thin, no bulk data, no re-derivable status.
 3. Sync the plan file (if any): mark finished endpoints, add new ones, one dated
    decision-log line per real change. Then keep it cheap to read: a plan is the most
-   expensive file this pass touches, so finished endpoints move out to an archive file with
-   their date and outcome, evidence lives below the spine or beside it, and only the spine
+   expensive file this pass touches, so finished endpoints move out to an archive file inside the
+   project, never into `~/.claude/plans` (Claude Code deletes files there after
+   `cleanupPeriodDays`, 30 days by default), with their date and outcome, evidence lives below the spine or beside it, and only the spine
    (endpoints, status, open questions, decision log) stays in the part a checkpoint reads.
    Carried out means gone from the spine.
 4. Refresh the situation (derived fresh, not stored): where we stand (one line), what is
@@ -37,22 +38,25 @@ Nothing may be stale. Work the phases in order, each one is a quality gate:
    - correct project knowledge docs this session changed, in place (do not append blindly).
    - test: is there a durable file this session made false or incomplete? If yes, the phase
      is not done.
-7. Put what is blocked on the user to the user. A checkpoint that carries a user dependent
+7. Write the freshness marker, and it is PER SESSION: the session-start block named the path
+   on a line beginning `Checkpoint marker for this session:`. Write that file
+   (`<project>/.claude/.checkpoint-ready.<session id>`, the whole path), falling back to `echo <session id> > .claude/.checkpoint-ready`
+   only if the path is nowhere to be found, and say so if you fall back. Never invent an id
+   or take one from a restored ledger, it belongs to another session. Only AFTER phases 1
+   through 6, never as the first step, and BEFORE phase 8: a question can wait for hours.
+8. Put what is blocked on the user to the user. A checkpoint that carries a user dependent
    blockage into the compaction makes the exact mistake this pass exists against: one window
-   later it is still there and nobody was asked. So before the marker, whatever in `OPEN`
+   later it is still there and nobody was asked. So once the marker is written, whatever in `OPEN`
    stands in the way of `NEXT` and only the user can settle goes into one `AskUserQuestion`
    call, at most four, the recommendation as the first option with its reason in that
    option's description. Only what blocks `NEXT`, never the whole section, and no call at all
-   when nothing is blocked on them.
-8. Write the freshness marker, and it is PER SESSION: the session-start block named the path
-   on a line beginning `Checkpoint marker for this session:`. Write that file
-   (`.claude/.checkpoint-ready.<session id>`), falling back to `echo <session id> > .claude/.checkpoint-ready`
-   only if the path is nowhere to be found, and say so if you fall back. Never invent an id
-   or take one from a restored ledger, it belongs to another session. Only AFTER phases 1
-   through 7, never as the first step.
-9. Give a short, explicit hand-off: what was persisted (ledger / project state / memory /
+   when nothing is blocked on them. An answer goes into the ledger, then touch the
+   marker again. **If a hook asked for this pass and not the user, ask nothing:** write it
+   into `OPEN`, beginning with `QUESTION:` and your recommendation, and go on.
+9. If a hook asked for this pass: at most one line, then go on with the work under way.
+   Otherwise give a short, explicit hand-off: what was persisted (ledger / project state / memory /
    N decisions), the "what is next" line verbatim, any bloat warning, then exactly:
    **"Checkpoint saved. Safe to run /compact now."**
 
-Then STOP. Do NOT compact yourself (it is not technically possible anyway). The user then
+Then, after a pass the user asked for, STOP. Do NOT compact yourself (it is not technically possible anyway). The user then
 types `/compact`, and the PreCompact guardrail lets it through because the marker is fresh.

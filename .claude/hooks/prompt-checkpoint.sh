@@ -33,11 +33,18 @@ INPUT="$(cat 2>/dev/null || true)"
 # .claude/hooks -> .claude/skills, and ${CLAUDE_PLUGIN_ROOT}/hooks -> ${CLAUDE_PLUGIN_ROOT}/skills.
 _SELF_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
 SKILL="${_SELF_DIR:-.claude/hooks}/../skills/checkpoint/SKILL.md"
+STDIN_JSON="$INPUT"
+# A hand ends here, and the hook goes to the project it belongs to. See _hook_env.sh.
+_ENV_SH="$(dirname "$0")/_hook_env.sh"
+[ -f "$_ENV_SH" ] && . "$_ENV_SH"
 [ -f "$SKILL" ] || SKILL=".claude/skills/checkpoint/SKILL.md"
+
+# A checkpoint writes the ledger, and a foreign one is not to be written.
+command -v _ck_readonly >/dev/null 2>&1 && _ck_readonly "$(_ck_ledger)" && exit 0
 
 command -v python3 >/dev/null 2>&1 || exit 0
 
-printf '%s' "$INPUT" | SKILL_PATH="$SKILL" python3 -c '
+printf '%s' "$INPUT" | SKILL_PATH="$SKILL" MARKER_LINE="${_CK_MARKER:-}" python3 -c '
 import json, os, re, sys
 
 try:
@@ -86,6 +93,8 @@ msg = (
     "\"Checkpoint saved. Safe to run /compact now.\" Do not run /compact yourself; you "
     "cannot, and the user does it next."
 ) % skill
+if os.environ.get("MARKER_LINE"):
+    msg += "\n\n" + os.environ["MARKER_LINE"]
 
 print(json.dumps({"suppressOutput": True,
                   "hookSpecificOutput": {"hookEventName": "UserPromptSubmit",

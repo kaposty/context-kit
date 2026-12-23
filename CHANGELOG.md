@@ -1,5 +1,170 @@
 # Changelog
 
+## 1.8.2 (2026-12-23)
+
+The restore arrives again, the briefing stops measuring itself, a worktree session of the desktop
+app keeps one ledger, and short runs can be kept off the ledger of a long session. Numbers without
+another source were measured on 2026-12-22 on the author's machine and in three real projects.
+
+- **A long ledger was too slow to restore.** Five emptiness tests went through
+  `${X//[[:space:]]/}`, which is quadratic in the bash 3.2 that macOS ships. At 5700 characters
+  under `de_DE.UTF-8` the prime hook took 25.5 s and the reinject hook 13.8 s, and the harness
+  cancels at 10 s, so the session came back without its reasoning. They are pattern matches
+  now: 0.08 s each, output byte identical.
+- **The log no longer vouches for a restore nobody received.** `FIRED` was written before the
+  slow part of the reinject hook, so a cancelled restore read as `FIRED complete=1`. It is
+  written after the hand-over.
+- **`/brief` took its own call for the last brief**, in 111 of 115 real runs, because tool
+  results are recorded as `type: user`. Only text a person typed counts now, so the window
+  starts at the brief before.
+- **The digest cut the newest lines and kept the oldest.** Failures, your messages and what was
+  said now come newest first, and the header says so. The default budget is 16000 characters
+  instead of 4000, where 156 of 163 real digests were cut (`SESSION_LEDGER_BRIEF_BUDGET`).
+- **The digest judges the ledger the session writes.** The path was fixed; it now follows
+  `SESSION_LEDGER_FILE`, `auto` included. A carrier is reported as `NOT MEASURED` instead of
+  `current` when there was no transcript entry to compare it with.
+- **"Never reported back" is gone**, and the completion count with it. It subtracted two counts
+  that do not belong together and called eleven finished agents lost. The start calls remain.
+- **Under `SESSION_LEDGER_FILE=auto`, a session that starts empty is told what lies beside it.**
+  After startup, `/clear`, a fork, or a compaction without a ledger, one line names the newest
+  filled ledger with its path and age. It is named and not restored, because it may belong to a
+  session that is still running.
+- **A plan archive goes into the project, never into `~/.claude/plans`.** Claude Code deletes
+  files there after `cleanupPeriodDays`, 30 days by default (documentation,
+  code.claude.com/docs/en/claude-directory, read 2026-12-22).
+- The brief reads the ledger file from disk, always, even when a restored block is in context.
+- **In a worktree session of the desktop app, the hooks used a ledger the session cannot
+  write.** Its hooks run in the main checkout and `CLAUDE_PROJECT_DIR` names it too, while
+  Claude Code refuses the session every write to the `.claude/` there [measured 2026-12-22, app
+  2.1.354]. The session kept its ledger and its marker in the worktree; the hooks restored the
+  other ledger, so `NEXT` was gone after the compaction, and the marker did not count. The
+  hooks now go to the checkout the transcript is filed under, if the repository knows it.
+  A session that enters a worktree later takes its ledger and its marker along, once: the
+  transcript and the right to write move with it (documentation). GUIDE says what happens on
+  the way back.
+- **The digest goes to the same place.** It read its three files where the last `cd` had left the
+  shell, so from a worktree or a subfolder it reported a ledger the session does not use. It now
+  asks the rule of the hooks and names the full path when that lies elsewhere. It copies nothing.
+- New: **`SESSION_LEDGER_FOREIGN=readonly` keeps short runs off the ledger of a long session.** The
+  prime hook tells every session that finds a foreign ledger to archive it or to sign it over,
+  and a scheduled run did, under a session that was still open. With the switch the ledger is
+  background: no hook asks for anything that ends in a write to it, and the new
+  `foreign-ledger-guard.sh` (`PreToolUse`) refuses `Write`, `Edit`, `MultiEdit` and any Bash
+  command that names the file or its directory and does more than read. It judges the text of a
+  command, so a path in a variable or inside a script gets through. GUIDE says how to hand the
+  ledger over on purpose. Unset, every hook says what it said before.
+- **Under `auto` the same switch covers the ledgers beside the own one**, the one a new session is
+  told about included: it can be read, and it cannot be cleared away. The own ledger stays writable.
+- `tests/run.sh` drops every inherited `SESSION_LEDGER_*` variable first. Run from a session
+  that declares its window size, one check went red for the setting and not for the code. The time
+  limit on the restore is held under `de_DE.UTF-8` and `C`, with the new switch and without (136
+  assertions).
+
+Upgrading: a standalone install that wants `SESSION_LEDGER_FOREIGN=readonly` has to wire the
+`PreToolUse` guard by hand, the rest needs no rewiring. A script that reads the digest finds the
+newest line first in the three blocks named above, and a full path under `CARRIERS` when the session
+lives in another directory. Not measured yet: this release on Linux.
+
+## 1.8.1 (2026-12-22)
+
+Six defects that only show when nobody is at the keyboard. Statements about Claude Code marked
+"documentation" come from its hooks reference, read 2026-12-22, and are not measured here.
+
+- **The checkpoint nudge asked in every turn, or once and never again.** It armed itself
+  whenever the marker moved, but a checkpoint does not empty the window. A checkpoint that
+  wrote the shared marker was followed by the next request at once, six in six turns, and one
+  that wrote only the session marker silenced the axis for good. The state now holds the token
+  level it asked at, one file per session. It asks again after 90000 further tokens
+  (`SESSION_LEDGER_CHECKPOINT_STEP_TOKENS`) and after a compaction.
+- New: `SESSION_LEDGER_CHECKPOINT_TRIGGER_TOKENS` sets the threshold as a token count and wins
+  over the percentage. `SESSION_LEDGER_CHECKPOINT_TRIGGER_KB=off` switches the growth axis off
+  alone; any value that is not a number used to switch off both.
+- **Hooks no longer speak to subagents.** All seven ran in a subagent as if it were the
+  session: it was handed the ledger, asked for a checkpoint, and wrote state. An input with an
+  `agent_id` now ends the hook without output and without a file.
+- **The summary is told what is open, on an automatic compaction too.** This kit said in three
+  places that a `PreCompact` hook cannot instruct the summary. It can (documentation). The
+  guardrail is wired to `manual|auto` and hands over `NEXT`, `OPEN` and `DECIDED`, bounded. It
+  never refuses an automatic compaction, and the README no longer reads as if it did.
+- **A checkpoint does not wait for an answer.** The marker is written before the question to
+  the user. A pass a hook asked for asks nothing, puts the question into `OPEN`, and reports
+  at most one line.
+- **A `cd` does not move the ledger.** The hooks go to `CLAUDE_PROJECT_DIR`, or climb to the
+  project, before they touch a path. After `cd .claude` the restore used to find nothing and
+  say nothing. The marker path is handed out whole. A session started in a worktree keeps its
+  ledger there.
+- **`ask-guard.sh` and `write-gate-probe.sh` read the transcript from its end.** On a real
+  session of 372 MB, 3.82 s and 3.41 s became 0.11 s each.
+- **`write-gate-probe.sh` was committed without its executable bit.** `hooks.json` calls it as a bare
+  path, so through the plugin the Stop hook ended with exit 126, and it had been so since the
+  script was added. A new assertion derives every directly called script from `hooks.json` and
+  `settings-snippet.json` and requires mode 100755 in git (121 assertions).
+
+Upgrading: a standalone install has to be rewired by hand to profit from `manual|auto` and from
+commands that start at `CLAUDE_PROJECT_DIR`; the old wiring keeps working as it did. Existing
+`.claude/.claude/` folders are left where they are. Not measured yet: a real automatic
+compaction, a hook inside a real subagent, and this release on Linux.
+
+## 1.8.0 (2026-10-03)
+
+- **The checkpoint nudge got a second axis, and the first one was never able to see the thing
+  the checkpoint is racing.** `ledger-lint.sh` fired on transcript growth since the last
+  marker, which is a proxy for "work happened". Its own comment has said so for five releases
+  ("a proxy for work, NOT a measure of how full the context window is"), and that admission
+  was the whole defect: a session can do 400 KB of small turns at a fifth of the window, and
+  it can sit at nine tenths having done almost nothing since the last pass. The KB axis is
+  unchanged and stays, because the two measure different quantities. Either one now fires the
+  nudge.
+- **No hook is handed the fill level** [measured 2026-10-03 against the shipped binary
+  2.1.278: the embedded hook documentation names a token count in exactly one place, the
+  model-change notification (`context_tokens`), and a `Stop` payload does not carry it]. It is
+  derivable from `transcript_path`, which every hook does get: the last `usage` block on an
+  assistant line, `input_tokens` + `cache_creation_input_tokens` + `cache_read_input_tokens`.
+  Measured against a live 2.6 MB transcript, that came to 361284 tokens and the whole hook run
+  took 0.057 s, because the parse reads the tail of the file and grows its window only until
+  the block is found.
+- **The denominator has to be declared, and nothing can check it.** The window size is in
+  neither the transcript nor the payload, so `SESSION_LEDGER_CONTEXT_TOKENS` (default 200000)
+  is a statement by the operator rather than a reading. It decides the verdict completely: the
+  same 320062 tokens are 160 percent of 200000 and 32 percent of 1000000. That is why the
+  nudge names its base, "context at 61 percent of 200000 tokens", and not just a percentage.
+- New: `SESSION_LEDGER_CHECKPOINT_TRIGGER_PCT` (default 60) and `SESSION_LEDGER_CONTEXT_TOKENS`
+  (default 200000). Both do nothing unless `SESSION_LEDGER_CHECKPOINT_TRIGGER=on`, which still
+  ships **off** for the reason it was switched off in the first place: a pass that fires itself
+  interrupts work nobody asked to have interrupted, and the person who dogfooded it called that
+  sensory overload. The guardrail still refuses an unprepared `/compact`, so nothing is lost by
+  waiting for a human.
+- A percentage is a level and not a growth, so once crossed it is crossed in every turn. The
+  axis therefore fires at most once per checkpoint cycle: line four of
+  `.claude/.checkpoint-trigger-state` holds the marker value it fired for, and a marker that
+  moved means a checkpoint ran and the next stretch gets its own nudge. A state file from
+  before this release has exactly three lines; the missing fourth reads as "has not fired yet",
+  so an upgrading session gets one nudge and then the same silence as everybody else. No
+  migration step, no version field.
+- Without `python3` the token total is unreachable. The axis then steps aside and writes one
+  line into the hook log, the KB axis keeps working because it needs nothing but `wc`, and the
+  hook stays silent instead of breaking. The assertion for it uses a `python3` that EXISTS and
+  fails, which is the harder case: a presence check on `PATH` waves that one through.
+- **A Stop hook was writing to stderr whenever its state file was not writable**, which is the
+  one channel this hook exists to stay out of. `printf ... >"$FILE" 2>/dev/null` suppresses
+  printf's stderr, and `Is a directory` is not printf's: the shell reports a failed redirection
+  before printf runs, to the stderr of the enclosing command. Giving both axes one write site
+  would have doubled the line, so the write is now wrapped in a group whose stderr is
+  redirected, and the exit status still carries the failure. "No state, no nudge" is unchanged.
+- Seven new assertions, 98 to 105. Five were red against the unchanged hook. The two that
+  assert ABSENCE cannot be red there, since an axis that does not exist is silent for free, so
+  they were run against five single-edit mutations of the finished hook instead and each one
+  died: the threshold comparison reversed, the opt-in default flipped to `on`, the window
+  default raised to a million, the window knob hardcoded, and the state write dropping the
+  value it was handed.
+- Found while writing those assertions and NOT fixed here, because it belongs to the existing
+  KB axis: the suite's own default-off assertion cannot see the default. This repository runs
+  the kit on itself, so its `.claude/settings.json` exports
+  `SESSION_LEDGER_CHECKPOINT_TRIGGER=off` into every run of `tests/run.sh`, and that
+  assertion also measures zero growth against its own fresh baseline. It stays green on a hook
+  whose default is `on`. The new assertions clear both variables with `env -u` rather than
+  setting them, so what they measure is the shipped default.
+
 ## 1.7.1 (2026-09-08)
 
 - **An explicit span silently emptied the git half of the briefing in a project with no

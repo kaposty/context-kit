@@ -17,6 +17,13 @@
 
 set -uo pipefail
 
+# WHATEVER THE CALLER HAS SET STAYS OUTSIDE. This suite is run from inside sessions, and a
+# session exports the `env` block of its settings file: a declared window of a million tokens
+# reached a check that computes with 200000 and turned it red, in the one repository that
+# runs its own kit. The names are taken from the environment, never typed.
+for _v in ${!SESSION_LEDGER_@}; do unset "$_v"; done
+[ "${1:-}" = "--show-inherited" ] && { env | grep '^SESSION_LEDGER_' || echo none; exit 0; }
+
 KIT="$(cd "$(dirname "$0")/.." && pwd)"
 RENDER="$KIT/hooks/ledger_render.py"
 TMP="$(mktemp -d 2>/dev/null || echo /tmp/ctxkit-tests-$$)"
@@ -527,6 +534,9 @@ PROTO_LEN="$(_silent_json "$OUT" SessionStart)"
 # no session can derive from anything it can see. It cost 261 characters after the wording
 # was cut twice; the whole SessionStart result is capped at 10000 and the loaded case
 # measures well under it, so this trades against reasoning only in the extreme.
+# Since 1.8.1 the marker path is given whole, so the block carries the project's own path once.
+# That part is as long as the directory is, not something the wording can answer for.
+case "$OUT" in *"$LAB7/.claude/.checkpoint-ready."*) PROTO_LEN=$((PROTO_LEN - ${#LAB7} - 1)) ;; esac
 { [ "${PROTO_LEN:-0}" -gt 0 ] && [ "$PROTO_LEN" -le 1240 ]; } \
   && ok "the primed protocol stays under 1240 characters ($PROTO_LEN)" \
   || bad "primed protocol too fat or unreadable" "$PROTO_LEN characters at every session start"
@@ -681,6 +691,1000 @@ _grow 80000
 [ "$NEW_FIRST" = "no" ] && [ "$(_nudge)" = "yes" ] \
   && ok "a new session's transcript resets the baseline instead of muting the nudge" \
   || bad "nudge dies after the first session" "the baseline is still measured against the old transcript"
+
+# ---------------------------------------------------------------------------
+echo "hooks: the checkpoint also fires on how full the window is, not only on growth"
+# THE SECOND AXIS, and the reason it is a second one rather than a replacement: the KB axis
+# above measures work done since the last checkpoint, which is a proxy for "something
+# happened". It says nothing about how much room is left. A session can do 400 KB of small
+# turns at a fifth of the window, and it can sit at nine tenths having done almost nothing
+# since the last pass.
+#
+# NO HOOK IS HANDED THE FILL LEVEL [measured 2026-10-03 against the shipped binary 2.1.278:
+# the embedded hook documentation names a token count in exactly one place, the model-change
+# notification (context_tokens), and a Stop payload does not carry it]. It is derivable from
+# transcript_path, which every hook does get: the last usage block on an assistant line,
+# input_tokens + cache_creation_input_tokens + cache_read_input_tokens. In a live session that
+# came to 320062 tokens on claude-opus-5.
+#
+# THE WINDOW SIZE IS IN NEITHER THE TRANSCRIPT NOR THE PAYLOAD, which is why it is a knob and
+# not a derivation, and why the nudge has to name its base: 320062 tokens is 160 percent of
+# 200000 and 32 percent of 1000000, so the denominator decides the verdict completely.
+LAB_PCT="$TMP/lab-pct"; rm -rf "$LAB_PCT"; mkdir -p "$LAB_PCT/.claude/hooks"
+cp "$KIT/hooks/ledger-lint.sh" "$LAB_PCT/.claude/hooks/"
+printf '# L\n\n## TASK\nsmall and healthy\n' > "$LAB_PCT/.claude/session-ledger.md"
+PCT_TR="$LAB_PCT/transcript.jsonl"
+PCT_STATE="$LAB_PCT/.claude/.checkpoint-trigger-state"
+# LOADED ON PURPOSE, in the one way that matters to a reader of transcripts: the last
+# assistant line is followed by a 400 KB tool result, which is an ordinary end to a real
+# transcript (one file read). A parser that looks at a fixed tail window never sees the usage
+# block in that case, and one that reads the whole file pays for it on every single turn.
+_pct_transcript() {   # $1 = context tokens on the LAST assistant line
+  python3 - "$PCT_TR" "$1" <<'PY'
+import json, sys
+path, total = sys.argv[1], int(sys.argv[2])
+rows = [{"type": "user", "message": {"role": "user", "content": "start"}},
+        # An earlier, much smaller usage block. Taking the first one, or the largest, is not
+        # the same as taking the last, and only the last is the current fill level.
+        {"type": "assistant", "message": {"role": "assistant", "usage": {
+            "input_tokens": 3, "cache_creation_input_tokens": 100,
+            "cache_read_input_tokens": 900, "output_tokens": 50}}},
+        {"type": "assistant", "message": {"role": "assistant", "usage": {
+            "input_tokens": 2, "cache_creation_input_tokens": 471,
+            "cache_read_input_tokens": total - 473, "output_tokens": 925,
+            # The real shape repeats the same keys inside iterations[], so a text scan for the
+            # last input_tokens in the line lands in there instead of on the block itself.
+            "iterations": [{"input_tokens": 999999, "cache_creation_input_tokens": 1,
+                            "cache_read_input_tokens": 1, "output_tokens": 925}]}}}]
+with open(path, "w", encoding="utf-8") as fh:
+    for r in rows:
+        fh.write(json.dumps(r) + "\n")
+    fh.write(json.dumps({"type": "user", "message": {"role": "user", "content": [
+        {"type": "tool_result", "content": "x" * 400000}]}}) + "\n")
+PY
+}
+# THE PROBE MUST NOT INHERIT THE SUBJECT. This repository runs the kit on itself, so its own
+# settings.json exports SESSION_LEDGER_CHECKPOINT_TRIGGER=off into every run of this suite
+# [measured 2026-10-03: the gate traced as "off = on" under a hook whose default had been
+# mutated to on]. Both new knobs are therefore cleared rather than set, so what is measured
+# below is the SHIPPED default of 60 percent of 200000 tokens and not a value typed here.
+_pct_env() { env -u SESSION_LEDGER_CHECKPOINT_TRIGGER_PCT -u SESSION_LEDGER_CONTEXT_TOKENS \
+  SESSION_LEDGER_CHECKPOINT_TRIGGER=on SESSION_LEDGER_CHECKPOINT_TRIGGER_KB=1000000 "$@"; }
+# TRIGGER_KB sits at 1000000 in every run below, so the KB axis can never be the one
+# speaking here and the two axes are measured apart.
+_pct_say() {   # the text delivered to the model, through the channel it really uses
+  (cd "$LAB_PCT" && printf '{"transcript_path":"%s"}' "$PCT_TR" \
+    | _pct_env bash .claude/hooks/ledger-lint.sh 2>/dev/null) \
+    | python3 -c 'import json,sys
+try: sys.stdout.write(json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"])
+except Exception: pass' 2>/dev/null
+}
+_pct_fired() { case "$(_pct_say)" in *"context at"*) echo yes ;; *) echo no ;; esac; }
+
+# THE SILENT SIDE FIRST, both halves of it. A nudge at 50 percent is one nobody keeps switched
+# on, and an axis that ships on is the sensory overload the whole trigger was switched off for.
+# The second half had nothing measuring it: the existing default-off assertion runs against a
+# transcript with no usage block, so it stays green with this axis wired on by default.
+_pct_transcript 100000          # 50 percent of the default 200000
+PCT_SILENT=""
+# NO WARM-UP RUN HERE, and that was a defect in this probe before it was measured: one
+# discarded run to take the KB baseline also spends the single nudge a cycle allows, so a
+# wrong threshold fired into the discarded output and the measured run came back silent from
+# the anti-loop. With no state file the one nudge is unspent, which is the only state in
+# which silence means the threshold and not the rate limit.
+rm -f "$PCT_STATE"
+[ "$(_pct_fired)" = "no" ] || PCT_SILENT="$PCT_SILENT,fires-at-half-a-window"
+[ "$(_pct_fired)" = "no" ] || PCT_SILENT="$PCT_SILENT,fires-at-half-a-window-one-turn-later"
+_pct_transcript 199000          # a window all but full, and still no opt-in
+case "$(cd "$LAB_PCT" && printf '{"transcript_path":"%s"}' "$PCT_TR" \
+  | env -u SESSION_LEDGER_CHECKPOINT_TRIGGER SESSION_LEDGER_CHECKPOINT_TRIGGER_KB=1000000 \
+        SESSION_LEDGER_CHECKPOINT_TRIGGER_PCT=1 SESSION_LEDGER_CONTEXT_TOKENS=200000 \
+    bash .claude/hooks/ledger-lint.sh 2>/dev/null)" in
+  *"context at"*) PCT_SILENT="$PCT_SILENT,fires-without-an-opt-in" ;;
+esac
+[ -z "$PCT_SILENT" ] && ok "half a window is not an overdue checkpoint, and a full one needs the opt-in" \
+  || bad "the context axis speaks where it must not" "${PCT_SILENT#,}"
+
+# Over the threshold, the nudge, and it has to carry the base along with the percentage.
+_pct_transcript 122000
+PCT_PROBLEMS=""
+# THE DENOMINATOR DECIDES, and it is measured before anything has fired: the same 122000
+# tokens are 61 percent of 200000 and 12 percent of 1000000. This run has to come first, or
+# the anti-loop below would be the reason for the silence instead of the window size.
+case "$(cd "$LAB_PCT" && printf '{"transcript_path":"%s"}' "$PCT_TR" \
+  | env SESSION_LEDGER_CHECKPOINT_TRIGGER=on SESSION_LEDGER_CHECKPOINT_TRIGGER_KB=1000000 \
+        SESSION_LEDGER_CONTEXT_TOKENS=1000000 bash .claude/hooks/ledger-lint.sh 2>/dev/null)" in
+  *"context at"*) PCT_PROBLEMS="$PCT_PROBLEMS,a-window-five-times-larger-nudges-the-same" ;;
+esac
+PCT_OVER="$(_pct_say)"
+case "$PCT_OVER" in *"61 percent"*) ;; *) PCT_PROBLEMS="$PCT_PROBLEMS,no-percentage" ;; esac
+case "$PCT_OVER" in *"200000 tokens"*) ;; *) PCT_PROBLEMS="$PCT_PROBLEMS,the-percentage-has-no-base" ;; esac
+case "$PCT_OVER" in *"122000"*) ;; *) PCT_PROBLEMS="$PCT_PROBLEMS,does-not-say-what-was-counted" ;; esac
+case "$PCT_OVER" in *"checkpoint"*) ;; *) PCT_PROBLEMS="$PCT_PROBLEMS,never-asks-for-the-pass" ;; esac
+[ -z "$PCT_PROBLEMS" ] && ok "a filled window nudges, naming the percentage and its base" \
+  || bad "the context axis is silent or unreadable" "${PCT_PROBLEMS#,}"
+
+# ANTI-LOOP. A percentage is a LEVEL, not a growth, so from the turn it is crossed it stays
+# crossed until a compaction. Unguarded it would ask for a checkpoint in every single turn,
+# which is the one failure the KB axis was built to avoid.
+PCT_REPEAT="$(_pct_fired)"
+[ "$PCT_REPEAT" = "no" ] && ok "a level that stays crossed does not nudge twice in one cycle" \
+  || bad "the context axis repeats" "a nudge on every turn is worse than a late checkpoint"
+
+# AND A CHECKPOINT MUST NOT ARM IT AGAIN, which is the opposite of what stood here for one
+# release. A checkpoint writes files, it does not empty the window: the level it was asked for
+# is still there one turn later. Arming on the marker therefore asked again in the very next
+# turn, and again after that one, six requests in six turns, until a compaction. The old
+# assertion pinned that loop as the intended behaviour. The level decides now, not the marker.
+: > "$LAB_PCT/.claude/.checkpoint-ready"
+PCT_AFTER="$(_pct_fired)"
+[ "$PCT_AFTER" = "no" ] && ok "a checkpoint at a level that stays high does not ask for the next one" \
+  || bad "the context axis loops" "the marker moved, the window did not, and it asked again"
+
+# THE CYCLE, driven the way a session drives it: one state per session, a level that climbs,
+# a checkpoint that writes one marker or both, a compaction that drops the level. TRIGGER_KB is
+# "off" throughout, which is also the assertion that it switches off ONE axis: it used to
+# return before the other one was ever looked at.
+LAB_CYC="$TMP/lab-cycle"; rm -rf "$LAB_CYC"
+_cyc_lab() {   # $1 = name, a fresh project
+  CYC="$LAB_CYC/$1"; mkdir -p "$CYC/.claude/hooks"; cp "$KIT/hooks/ledger-lint.sh" "$CYC/.claude/hooks/"
+  CYC_T=0
+}
+_cyc_at() {    # $1 = session, $2 = level, $3.. = extra env; prints yes or no
+  _c_sid="$1"; _c_lvl="$2"; shift 2
+  printf '{"type":"assistant","message":{"usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":%s}}}\n' \
+    "$_c_lvl" >> "$CYC/$_c_sid.jsonl"
+  case "$(cd "$CYC" && printf '{"session_id":"%s","transcript_path":"%s"}' "$_c_sid" "$CYC/$_c_sid.jsonl" \
+    | env -u SESSION_LEDGER_CHECKPOINT_TRIGGER_PCT -u SESSION_LEDGER_CONTEXT_TOKENS \
+          -u SESSION_LEDGER_CHECKPOINT_STEP_TOKENS -u SESSION_LEDGER_FILE \
+          SESSION_LEDGER_CHECKPOINT_TRIGGER=on SESSION_LEDGER_CHECKPOINT_TRIGGER_KB=off \
+          SESSION_LEDGER_CHECKPOINT_TRIGGER_TOKENS=460000 "$@" \
+      bash .claude/hooks/ledger-lint.sh 2>/dev/null)" in
+    *"context at"*) echo yes ;; *) echo no ;; esac
+}
+_cyc_mark() {  # $1.. = marker names, each with a time of its own so an mtime really moves
+  for _c_m in "$@"; do CYC_T=$((CYC_T + 1))
+    touch -t "$(printf '2026010112%02d.00' "$CYC_T")" "$CYC/.claude/$_c_m"; done
+}
+
+# Both ways a checkpoint is known to sign off: the shipped skill writes the session marker, and
+# adopted copies write the shared one as well.
+CYC_PROBLEMS=""
+for CYC_KIND in session both; do
+  _cyc_lab "$CYC_KIND"
+  [ "$(_cyc_at s1 459000)" = "no" ] || CYC_PROBLEMS="$CYC_PROBLEMS,$CYC_KIND:asks-below-the-threshold"
+  CYC_SEQ=""; CYC_LVL=461000
+  for _ in 1 2 3 4 5 6; do
+    CYC_R="$(_cyc_at s1 "$CYC_LVL")"; CYC_SEQ="$CYC_SEQ$CYC_R "
+    if [ "$CYC_R" = "yes" ]; then
+      case "$CYC_KIND" in session) _cyc_mark .checkpoint-ready.s1 ;;
+                          both) _cyc_mark .checkpoint-ready.s1 .checkpoint-ready ;; esac
+    fi
+    CYC_LVL=$((CYC_LVL + 10000))
+  done
+  [ "$CYC_SEQ" = "yes no no no no no " ] || CYC_PROBLEMS="$CYC_PROBLEMS,$CYC_KIND:six-turns-gave:$(printf '%s' "$CYC_SEQ" | tr ' ' '-')"
+  # THE COUNTER-DIRECTION: silence after a checkpoint is only right for a while. 90000 further
+  # tokens are a new stretch of work, and so is the climb after a compaction.
+  [ "$(_cyc_at s1 552000)" = "yes" ] || CYC_PROBLEMS="$CYC_PROBLEMS,$CYC_KIND:90000-more-tokens-and-not-a-word"
+  [ "$(_cyc_at s1 84000)" = "no" ] || CYC_PROBLEMS="$CYC_PROBLEMS,$CYC_KIND:asks-right-after-a-compaction"
+  [ "$(_cyc_at s1 461000)" = "yes" ] || CYC_PROBLEMS="$CYC_PROBLEMS,$CYC_KIND:never-asks-again-after-a-compaction"
+done
+[ -z "$CYC_PROBLEMS" ] && ok "one request per stretch: not per checkpoint, again after 90000 tokens and after a compaction" \
+  || bad "the checkpoint cycle loops or goes quiet for good" "${CYC_PROBLEMS#,}"
+
+# TWO SESSIONS IN ONE DIRECTORY. With one state file for both, the small one replaced the big
+# one's record at every turn end and the big one asked every time. And an id that is not a
+# plain name must never become a path.
+CYC_PROBLEMS=""
+_cyc_lab two
+CYC_SEQ=""
+for CYC_LVL in 461000 462000 463000 464000; do
+  CYC_SEQ="$CYC_SEQ$(_cyc_at big "$CYC_LVL") "; _cyc_at small 20000 >/dev/null
+done
+[ "$CYC_SEQ" = "yes no no no " ] || CYC_PROBLEMS="$CYC_PROBLEMS,a-second-session-rearms-the-first:$(printf '%s' "$CYC_SEQ" | tr ' ' '-')"
+_cyc_lab escape; mkdir -p "$CYC/x"; cp "$LAB_CYC/two/big.jsonl" "$CYC/t.jsonl"
+(cd "$CYC" && printf '{"session_id":"/../../x/out","transcript_path":"%s"}' "$CYC/t.jsonl" \
+  | SESSION_LEDGER_CHECKPOINT_TRIGGER=on bash .claude/hooks/ledger-lint.sh >/dev/null 2>&1)
+[ -z "$(ls "$CYC/x")" ] || CYC_PROBLEMS="$CYC_PROBLEMS,an-id-with-slashes-left-the-directory"
+[ -f "$CYC/.claude/.checkpoint-trigger-state" ] || CYC_PROBLEMS="$CYC_PROBLEMS,an-unusable-id-has-no-state-at-all"
+[ -z "$CYC_PROBLEMS" ] && ok "each session keeps its own record, and only a plain id becomes a file name" \
+  || bad "the trigger state is shared or escapes" "${CYC_PROBLEMS#,}"
+
+# WHAT A LEVEL DOES BESIDES CLIMBING, each measured in a real transcript of 13897 assistant
+# lines: 16 of them carried a usage block of zeros (an API error, for one), and the level
+# slipped by 3000 to 14000 tokens without any compaction. Neither is an emptied window. The
+# third case is a compaction that lands ABOVE the threshold, which a low threshold produces:
+# compared against the old record alone it stays silent until the window is fuller than ever.
+CYC_PROBLEMS=""
+_cyc_lab wobble
+CYC_SEQ="$(_cyc_at s1 461000) "
+_cyc_at s1 0 >/dev/null;       CYC_SEQ="$CYC_SEQ$(_cyc_at s1 463000) "
+_cyc_at s1 457000 >/dev/null;  CYC_SEQ="$CYC_SEQ$(_cyc_at s1 464000) "
+[ "$CYC_SEQ" = "yes no no " ] || CYC_PROBLEMS="$CYC_PROBLEMS,an-empty-usage-block-or-a-small-dip-rearms-it:$(printf '%s' "$CYC_SEQ" | tr ' ' '-')"
+_cyc_lab high
+CYC_LOW="SESSION_LEDGER_CHECKPOINT_TRIGGER_TOKENS=120000"
+CYC_SEQ="$(_cyc_at s1 500000 $CYC_LOW) $(_cyc_at s1 130000 $CYC_LOW) $(_cyc_at s1 215000 $CYC_LOW) $(_cyc_at s1 221000 $CYC_LOW)"
+[ "$CYC_SEQ" = "yes no no yes" ] || CYC_PROBLEMS="$CYC_PROBLEMS,a-compaction-above-the-threshold:$(printf '%s' "$CYC_SEQ" | tr ' ' '-')"
+[ -z "$CYC_PROBLEMS" ] && ok "an empty usage block and a small dip are not a compaction, one above the threshold is" \
+  || bad "the level is misread" "${CYC_PROBLEMS#,}"
+
+# THE THRESHOLD AS A NUMBER OF TOKENS. The percentage needs a declared window and ships
+# declaring 200000, so on a window of a million it asks at 120000. A token count has no
+# denominator to get wrong. It wins over the percentage, the spacing is a knob of its own, and
+# a value that is not a number must be reported rather than swallowed.
+CYC_PROBLEMS=""
+_cyc_lab tokens
+[ "$(_cyc_at s1 300000)" = "no" ] || CYC_PROBLEMS="$CYC_PROBLEMS,the-percentage-still-decides"
+CYC_SEQ="$(_cyc_at s1 470000 SESSION_LEDGER_CHECKPOINT_STEP_TOKENS=20000) $(_cyc_at s1 489000 SESSION_LEDGER_CHECKPOINT_STEP_TOKENS=20000) $(_cyc_at s1 491000 SESSION_LEDGER_CHECKPOINT_STEP_TOKENS=20000)"
+[ "$CYC_SEQ" = "yes no yes" ] || CYC_PROBLEMS="$CYC_PROBLEMS,the-spacing-knob:$(printf '%s' "$CYC_SEQ" | tr ' ' '-')"
+_cyc_lab typo
+[ "$(_cyc_at s1 125000 SESSION_LEDGER_CHECKPOINT_TRIGGER_TOKENS=460k)" = "yes" ] || CYC_PROBLEMS="$CYC_PROBLEMS,an-unreadable-number-mutes-the-axis"
+grep -q "460k" "$CYC/.claude/log/session-ledger-hook.log" 2>/dev/null || CYC_PROBLEMS="$CYC_PROBLEMS,an-unreadable-number-is-not-logged"
+[ -z "$CYC_PROBLEMS" ] && ok "the threshold can be a token count, and it needs no window size" \
+  || bad "the absolute threshold does not hold" "${CYC_PROBLEMS#,}"
+
+# THE KB AXIS READS THE SAME MARKER THE GUARD READS: this session's own where it exists. Its
+# baseline used to follow the shared marker alone, so the checkpoint this kit ships, which
+# writes the session one, did not reset it, and a stranger's shared marker did.
+CYC_PROBLEMS=""
+_cyc_lab kb
+_cyc_kb() { case "$(cd "$CYC" && printf '{"session_id":"s1","transcript_path":"%s"}' "$CYC/s1.jsonl" \
+  | env SESSION_LEDGER_CHECKPOINT_TRIGGER=on SESSION_LEDGER_CHECKPOINT_TRIGGER_KB=50 \
+        SESSION_LEDGER_CHECKPOINT_TRIGGER_TOKENS=99999999 bash .claude/hooks/ledger-lint.sh 2>/dev/null)" in
+  *"KB of transcript"*) echo yes ;; *) echo no ;; esac; }
+_cyc_grow() { python3 -c "import sys;open(sys.argv[1],'a').write('y'*int(sys.argv[2]))" "$CYC/s1.jsonl" "$1"; }
+_cyc_grow 1000; _cyc_kb >/dev/null
+_cyc_grow 40000; _cyc_mark .checkpoint-ready.s1; _cyc_kb >/dev/null
+_cyc_grow 20000; [ "$(_cyc_kb)" = "no" ] || CYC_PROBLEMS="$CYC_PROBLEMS,a-checkpoint-of-this-session-does-not-count"
+_cyc_mark .checkpoint-ready
+_cyc_grow 40000; [ "$(_cyc_kb)" = "yes" ] || CYC_PROBLEMS="$CYC_PROBLEMS,a-strangers-marker-resets-the-count"
+[ -z "$CYC_PROBLEMS" ] && ok "transcript growth is counted from this session's checkpoint, not from somebody else's" \
+  || bad "the KB axis follows the wrong marker" "${CYC_PROBLEMS#,}"
+
+# The state is per session now, so somebody has to collect it. Same rule as the markers beside
+# it: old ones go, the current session's stays.
+_cyc_lab reap; cp "$KIT/hooks/session-start-prime.sh" "$CYC/.claude/hooks/"
+for CYC_S in old s1; do : > "$CYC/.claude/.checkpoint-trigger-state.$CYC_S"; touch -t 202001010000 "$CYC/.claude/.checkpoint-trigger-state.$CYC_S"; done
+: > "$CYC/.claude/.checkpoint-trigger-state.fresh"
+(cd "$CYC" && printf '{"source":"startup","session_id":"s1"}' | SESSION_LEDGER_KIT_INTEGRITY=off bash .claude/hooks/session-start-prime.sh >/dev/null 2>&1)
+CYC_LEFT="$(cd "$CYC/.claude" && ls -A | grep '^\.checkpoint-trigger-state' | tr '\n' ' ')"
+[ "$CYC_LEFT" = ".checkpoint-trigger-state.fresh .checkpoint-trigger-state.s1 " ] \
+  && ok "old trigger states are collected, the current session's is not" \
+  || bad "trigger states pile up or a live one is deleted" "left: $CYC_LEFT"
+
+# THE TRANSITION. A state file written before this release has exactly three lines, and a
+# session that upgrades mid-flight brings one along. Derived rather than typed: take the file
+# this hook just wrote and cut the fourth line off, which is precisely that shape.
+sed -n '1,3p' "$PCT_STATE" > "$LAB_PCT/legacy" 2>/dev/null
+cp "$LAB_PCT/legacy" "$PCT_STATE"
+OLD_PROBLEMS=""
+[ "$(wc -l <"$LAB_PCT/legacy" | tr -d ' ')" = "3" ] || OLD_PROBLEMS="$OLD_PROBLEMS,the-fixture-is-not-three-lines"
+OLD_RC=0
+OLD_OUT="$(_pct_say)" || OLD_RC=$?
+[ "$OLD_RC" = "0" ] || OLD_PROBLEMS="$OLD_PROBLEMS,an-old-state-file-breaks-the-hook"
+case "$OLD_OUT" in *"context at"*) ;; *) OLD_PROBLEMS="$OLD_PROBLEMS,the-nudge-never-reaches-an-upgraded-session" ;; esac
+case "$(_pct_fired)" in no) ;; *) OLD_PROBLEMS="$OLD_PROBLEMS,an-old-state-file-nudges-every-turn" ;; esac
+[ -z "$OLD_PROBLEMS" ] && ok "a three-line state file from before this release nudges once, not twice" \
+  || bad "the upgrade path is broken or loops" "${OLD_PROBLEMS#,}"
+
+# DEGRADATION, and the honest kind: the token total needs a JSON parser, the KB axis does not.
+# Without python3 the context axis has to step aside and SAY SO in the hook log, while the
+# axis that still works keeps working. The fake python3 EXISTS and fails, which is the harder
+# case: a presence check on PATH waves it through and every extraction then returns nothing.
+LAB_NOPY="$TMP/lab-pct-nopy"; rm -rf "$LAB_NOPY"; mkdir -p "$LAB_NOPY/.claude/hooks" "$LAB_NOPY/fakebin"
+cp "$KIT/hooks/ledger-lint.sh" "$LAB_NOPY/.claude/hooks/"
+printf '#!/bin/sh\nexit 127\n' > "$LAB_NOPY/fakebin/python3"; chmod +x "$LAB_NOPY/fakebin/python3"
+NOPY_TR="$LAB_NOPY/transcript.jsonl"
+cp "$PCT_TR" "$NOPY_TR"    # 122000 tokens, and a 1 percent threshold below: it would fire
+_nopy_run() {
+  (cd "$LAB_NOPY" && printf '{"transcript_path":"%s"}' "$NOPY_TR" \
+    | env PATH="$LAB_NOPY/fakebin:$PATH" SESSION_LEDGER_CHECKPOINT_TRIGGER=on \
+          SESSION_LEDGER_CHECKPOINT_TRIGGER_KB=50 SESSION_LEDGER_CHECKPOINT_TRIGGER_PCT=1 \
+          SESSION_LEDGER_CONTEXT_TOKENS=200000 \
+      bash .claude/hooks/ledger-lint.sh 2>/dev/null)
+}
+NOPY_PROBLEMS=""
+_nopy_run >/dev/null       # takes the baseline, with the real python3 already out of reach
+python3 -c "import sys;open(sys.argv[1],'a').write('z'*80000)" "$NOPY_TR"
+NOPY_RC=0
+NOPY_OUT="$(_nopy_run)" || NOPY_RC=$?
+[ "$NOPY_RC" = "0" ] || NOPY_PROBLEMS="$NOPY_PROBLEMS,the-hook-fails-without-a-parser"
+case "$NOPY_OUT" in *"KB of transcript"*) ;; *) NOPY_PROBLEMS="$NOPY_PROBLEMS,the-axis-that-needs-no-parser-died-too" ;; esac
+case "$NOPY_OUT" in *"context at"*) NOPY_PROBLEMS="$NOPY_PROBLEMS,it-reports-a-fill-level-it-cannot-have-read" ;; esac
+grep -q "context axis skipped" "$LAB_NOPY/.claude/log/session-ledger-hook.log" 2>/dev/null \
+  || NOPY_PROBLEMS="$NOPY_PROBLEMS,the-skip-is-not-written-down-anywhere"
+[ -z "$NOPY_PROBLEMS" ] && ok "without a parser the context axis steps aside and logs it, the KB axis runs on" \
+  || bad "degradation takes the working axis with it" "${NOPY_PROBLEMS#,}"
+
+# NO STATE, NO NUDGE, AND NOT A WORD ON STDERR. The rate limit for both axes hangs on one
+# write, so an unwritable state file has to mean silence rather than a nudge in every turn.
+# That half was already true. The other half was not: `printf ... >"$FILE" 2>/dev/null`
+# suppresses printf's stderr, and "Is a directory" is not printf's. The SHELL reports a failed
+# redirection, before printf runs, to the stderr of the enclosing command, so the one channel
+# this whole hook is built to stay out of got a line whenever the write failed. Measured
+# against a state path occupied by a directory, which is the case the lint already covers one
+# file over, and the refactor that gave both axes a single write site would otherwise have
+# doubled it.
+LAB_NW="$TMP/lab-nowrite"; rm -rf "$LAB_NW"
+mkdir -p "$LAB_NW/.claude/hooks" "$LAB_NW/.claude/.checkpoint-trigger-state"
+cp "$KIT/hooks/ledger-lint.sh" "$LAB_NW/.claude/hooks/"
+printf '# L\n\n## TASK\nsmall and healthy\n' > "$LAB_NW/.claude/session-ledger.md"
+cp "$PCT_TR" "$LAB_NW/transcript.jsonl"   # 122000 tokens: past the threshold, so it wants to fire
+NW_ERR="$LAB_NW/stderr"
+NW_RC=0
+NW_OUT="$(cd "$LAB_NW" && printf '{"transcript_path":"%s"}' "$LAB_NW/transcript.jsonl" \
+  | _pct_env bash .claude/hooks/ledger-lint.sh 2>"$NW_ERR")" || NW_RC=$?
+NW_PROBLEMS=""
+[ "$NW_RC" = "0" ] || NW_PROBLEMS="$NW_PROBLEMS,the-hook-fails-on-an-unwritable-state"
+[ -s "$NW_ERR" ] && NW_PROBLEMS="$NW_PROBLEMS,writes-to-stderr:$(head -1 "$NW_ERR" | tr -d ' ,')"
+case "$NW_OUT" in
+  *"context at"*) NW_PROBLEMS="$NW_PROBLEMS,nudges-with-a-rate-limit-it-cannot-keep" ;;
+esac
+grep -q "suppressed (state not writable)" "$LAB_NW/.claude/log/session-ledger-hook.log" 2>/dev/null \
+  || NW_PROBLEMS="$NW_PROBLEMS,the-suppression-is-not-written-down"
+[ -z "$NW_PROBLEMS" ] && ok "an unwritable state file silences the nudge quietly, stderr included" \
+  || bad "the write path is loud or unguarded" "${NW_PROBLEMS#,}"
+
+# ---------------------------------------------------------------------------
+echo "hooks: a hand is not the session it works for"
+# Hooks from a plugin or a settings file also run inside subagents, and the input then carries
+# `agent_id` beside the session's own id [documentation, not measured here: Claude Code hooks
+# reference, "common input fields", read 2026-12-22]. A hand that is handed the ledger reads
+# somebody else's task as its own, and one that is asked for a checkpoint writes the
+# session's files from a context that never saw the session.
+#
+# THE LIST IS THE WIRING, not a list typed here: every command in hooks.json is driven with the
+# event it is wired to, in a project where it has something to say. The session has to hear it,
+# and so does a session started with --agent, which carries `agent_type` and no `agent_id`,
+# and one whose payload merely mentions the word further down. The hand gets silence, exit 0,
+# and a project in which not one byte changed.
+#
+# ONE EXCEPTION, by event and with its reason: a PreToolUse guard has nothing to say to a session,
+# it protects a file, and a hand can clear that file away as well. So it has to give the hand the
+# very answer it gives the session, and still leave no byte behind.
+HAND_RES="$(python3 - "$KIT" "$TMP/lab-hand" <<'PY'
+import json, os, re, subprocess, sys
+kit, base = sys.argv[1:]
+wired = []
+for event, groups in json.load(open(os.path.join(kit, "hooks/hooks.json")))["hooks"].items():
+    for group in groups:
+        for hook in group["hooks"]:
+            wired.append((event, group.get("matcher", "*").split("|")[0],
+                          re.search(r"([\w-]+\.sh)", hook["command"]).group(1)))
+turn = [{"type": "user", "message": {"content": "go"}},
+        {"type": "attachment", "attachment": {"type": "plan_mode_exit"}},
+        {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "w1", "name": "Write", "input": {"file_path": "/x/a"}}],
+            "usage": {"input_tokens": 500000}}},
+        {"type": "user", "toolDenialKind": "permission-rule", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "w1", "is_error": True, "content": "no"}]}},
+        {"type": "assistant", "message": {"content": [
+            {"type": "text", "text": "This is your call:\n- keep the old name\n- take the new one\n"}],
+            "usage": {"input_tokens": 500000}}}]
+env = {k: v for k, v in os.environ.items() if not k.startswith(("SESSION_LEDGER_", "CLAUDE_"))}
+env.update(SESSION_LEDGER_CHECKPOINT_TRIGGER="on", SESSION_LEDGER_KIT_INTEGRITY="off")
+def tree(root):
+    return {os.path.join(d, f): open(os.path.join(d, f), "rb").read()
+            for d, _, files in os.walk(root) for f in files}
+def drive(event, matcher, script, name, extra):
+    lab = os.path.join(base, script + "-" + matcher.strip("*") + "-" + name)
+    os.makedirs(os.path.join(lab, ".claude"))
+    guards = event == "PreToolUse"
+    open(os.path.join(lab, ".claude/session-ledger.md"), "w").write(
+        "# L\n_session: %s_\n\n## TASK\nLEDGER-OF-THE-SESSION\n\n## NEXT\nstep\n" % ("other" if guards else "s1"))
+    path = os.path.join(lab, "t.jsonl")
+    open(path, "w").write("".join(json.dumps(r) + "\n" for r in turn))
+    data = {"session_id": "s1", "transcript_path": path, "cwd": lab, "hook_event_name": event,
+            "source": matcher, "trigger": matcher, "prompt": "prepare for compact"}
+    if guards: data.update(tool_name=matcher, tool_input={"file_path": lab + "/.claude/session-ledger.md"})
+    data.update(extra)
+    before = tree(lab)
+    run = subprocess.run(["bash", os.path.join(kit, "hooks", script)], cwd=lab,
+                         env=dict(env, SESSION_LEDGER_FOREIGN="readonly") if guards else env,
+                         input=json.dumps(data), capture_output=True, text=True)
+    return bool((run.stdout + run.stderr).strip()), run.returncode, tree(lab) != before
+problems = []
+for event, matcher, script in wired:
+    tag = script + "@" + matcher
+    for name, extra in (("session", {}), ("agent-flag", {"agent_type": "manager"}),
+                        ("mention", {"background_tasks": [{"id": "1", "agent_id": "a1"}]})):
+        spoke, code, wrote = drive(event, matcher, script, name, extra)
+        if not spoke: problems.append(tag + ":silent-for-" + name)
+    spoke, code, wrote = drive(event, matcher, script, "hand",
+                               {"agent_id": "agent-1", "agent_type": "Explore"})
+    if event == "PreToolUse":
+        if code != 2: problems.append(tag + ":a-hand-gets-through")
+    else:
+        if spoke: problems.append(tag + ":speaks-to-a-hand")
+        if code: problems.append(tag + ":exit-%d-for-a-hand" % code)
+    if wrote: problems.append(tag + ":writes-for-a-hand")
+print("%d wired %s" % (len(wired), ",".join(problems)))
+PY
+)"
+case "$HAND_RES" in
+  [1-9]*" wired ") ok "every wired hook speaks to the session and leaves a hand alone" ;;
+  *) bad "a hand is treated as the session" "$HAND_RES" ;;
+esac
+
+# ---------------------------------------------------------------------------
+echo "hooks: a compaction is told what is still open, and an automatic one is never refused"
+# What a PreCompact hook prints on exit 0 becomes instructions for the summary, and the matcher
+# `auto` covers the auto-compact window and idle compaction [documentation, not measured here:
+# Claude Code hooks reference, "PreCompact output" and "PreCompact", read 2026-12-22]. This kit
+# said the opposite in three places and was wired to `manual` alone, so the summary was written
+# by something that had never heard of the ledger. What is measured below is this side of the
+# contract: what is printed, when, how much of it, and that `auto` always passes.
+LAB_ST="$TMP/lab-steer"; rm -rf "$LAB_ST"
+_st_lab() {   # $1 = name, $2 = owner of the ledger; a filled ledger with DECIDED first and large
+  ST="$LAB_ST/$1"; mkdir -p "$ST/.claude"
+  python3 - "$ST/.claude/session-ledger.md" "$2" <<'PY'
+import sys
+path, owner = sys.argv[1:]
+open(path, "w", encoding="utf-8").write(
+    "# Session Ledger\n_session: %s_\n\n## DECIDED\n- DECIDED-FIRST über Grün\n%s\n"
+    "## VERIFIED\n- VERIFIED-FACT\n\n## OPEN (resume point)\n- OPEN-ITEM größer\n\n"
+    "## NEXT\nNEXT-STEP\n\n## TASK\nTASK-LINE\n"
+    % (owner, "".join("- decision %04d, taken over the other one\n" % n for n in range(1000))))
+PY
+}
+_st_run() {   # $1 = trigger; prints stdout, leaves the exit code in $ST/rc and stderr in $ST/err
+  (cd "$ST" && printf '{"session_id":"s1","trigger":"%s","custom_instructions":null}' "$1" \
+    | env -u SESSION_LEDGER_FILE ${ST_ENV:-} bash "$KIT/hooks/precompact-guard.sh" 2>"$ST/err"; echo $? >"$ST/rc")
+}
+ST_PROBLEMS=""
+_st_judge() {   # $1 = label, $2 = output: the three sections, the source, and nothing else
+  for ST_W in NEXT-STEP "OPEN-ITEM größer" "DECIDED-FIRST über Grün" "stays open" ".claude/session-ledger.md"; do
+    case "$2" in *"$ST_W"*) ;; *) ST_PROBLEMS="$ST_PROBLEMS,$1:lacks:$(printf '%s' "$ST_W" | tr ' ' '-')" ;; esac
+  done
+  case "$2" in *VERIFIED-FACT*) ST_PROBLEMS="$ST_PROBLEMS,$1:carries-a-section-nobody-asked-for" ;; esac
+  ST_N="$(printf '%s' "$2" | wc -c | tr -d ' ')"
+  [ "$ST_N" -le 8000 ] || ST_PROBLEMS="$ST_PROBLEMS,$1:$ST_N-bytes-against-a-cap-of-10000"
+  [ "$(cat "$ST/rc")" = "0" ] || ST_PROBLEMS="$ST_PROBLEMS,$1:exit-$(cat "$ST/rc")"
+}
+_st_lab auto s1;                                        _st_judge auto "$(_st_run auto)"
+_st_lab clocale s1; ST_ENV="LC_ALL=C LANG=C";           _st_judge c-locale "$(_st_run auto)"; ST_ENV=""
+_st_lab manual s1; : > "$ST/.claude/.checkpoint-ready.s1"; _st_judge manual "$(_st_run manual)"
+[ -z "$ST_PROBLEMS" ] && ok "NEXT, OPEN and DECIDED reach the summary, bounded, on a manual and an automatic compaction" \
+  || bad "the summary is not told what is open" "${ST_PROBLEMS#,}"
+
+# THE REFUSALS. A manual compaction without a checkpoint is still refused, and says nothing on
+# the channel that would steer it. An automatic one passes in every state that would stop a
+# manual one: no marker, a stale marker with newer work, an empty skeleton.
+ST_PROBLEMS=""
+_st_lab refused s1; ST_OUT="$(_st_run manual)"
+[ "$(cat "$ST/rc")" = "2" ] && [ -s "$ST/err" ] || ST_PROBLEMS="$ST_PROBLEMS,an-unprepared-manual-compaction-passes"
+[ "${#ST_OUT}" = "0" ] || ST_PROBLEMS="$ST_PROBLEMS,a-refusal-prints-instructions"
+_st_lab stale s1; touch -t 202001010000 "$ST/.claude/.checkpoint-ready.s1"
+_st_run manual >/dev/null; [ "$(cat "$ST/rc")" = "2" ] || ST_PROBLEMS="$ST_PROBLEMS,a-stale-manual-compaction-passes"
+_st_run auto >/dev/null;   [ "$(cat "$ST/rc")" = "0" ] || ST_PROBLEMS="$ST_PROBLEMS,auto-refused-on-a-stale-marker"
+_st_lab empty s1; : > "$ST/.claude/.checkpoint-ready.s1"
+printf '# Session Ledger\n_session: s1_\n\n## TASK\n\n## NEXT\n\n## OPEN\n\n## DECIDED\n' > "$ST/.claude/session-ledger.md"
+_st_run manual >/dev/null; [ "$(cat "$ST/rc")" = "2" ] || ST_PROBLEMS="$ST_PROBLEMS,an-empty-ledger-passes-by-hand"
+ST_OUT="$(_st_run auto)";  [ "$(cat "$ST/rc")" = "0" ] || ST_PROBLEMS="$ST_PROBLEMS,auto-refused-on-an-empty-ledger"
+[ "${#ST_OUT}" = "0" ] || ST_PROBLEMS="$ST_PROBLEMS,an-empty-ledger-gives-instructions"
+[ -z "$ST_PROBLEMS" ] && ok "an unprepared manual compaction is refused as before, an automatic one never" \
+  || bad "the guard refuses the wrong ones" "${ST_PROBLEMS#,}"
+
+# SOMEBODY ELSE'S LEDGER steers nothing. Its open items are not this session's, and a summary
+# told to carry them would plant a foreign task where no later check can see it.
+_st_lab foreign s2; ST_OUT="$(_st_run auto)"
+case "$ST_OUT" in
+  *OPEN-ITEM*|*NEXT-STEP*) bad "a foreign ledger steers the summary" "signed by s2, handed to s1" ;;
+  *) [ "$(cat "$ST/rc")" = "0" ] && ok "a ledger signed by another session steers nothing" \
+       || bad "a foreign ledger refuses an automatic compaction" "exit $(cat "$ST/rc")" ;;
+esac
+
+ST_WIRE="$(python3 - "$KIT" <<'PY'
+import json, os, sys
+bad = []
+for name in ("hooks/hooks.json", "settings-snippet.json"):
+    groups = json.load(open(os.path.join(sys.argv[1], name)))["hooks"]["PreCompact"]
+    have = {m for g in groups for m in g.get("matcher", "").split("|")
+            if any("precompact-guard" in h["command"] for h in g["hooks"])}
+    for want in ("manual", "auto"):
+        if want not in have:
+            bad.append(name + ":not-wired-to-" + want)
+print(",".join(bad) if bad else "OK")
+PY
+)"
+[ "$ST_WIRE" = "OK" ] && ok "both wirings cover the manual and the automatic compaction" \
+  || bad "a compaction the hook never hears of" "$ST_WIRE"
+
+# ---------------------------------------------------------------------------
+echo "checkpoint: it does not wait for a user who is not there"
+# The marker used to come after the question to the user, so an unanswered question left the
+# pass without a marker: measured in one project, 22 of 73 checkpoints asked first and the
+# longest waited 150 minutes. A pass the hook asked for has no user in front of it at all.
+# Two carriers drive the pass, so the order is read out of both: the phase that writes the
+# marker has to stand before the phase that asks.
+AWAY_PROBLEMS="$(python3 - "$KIT" <<'PY'
+import os, re, sys
+bad = []
+for rel, split in (("skills/checkpoint/SKILL.md", r"(?m)^### (?=\d+\. )"),
+                   ("commands/checkpoint.md", r"(?m)^(?=\d+\. )")):
+    text = open(os.path.join(sys.argv[1], rel), encoding="utf-8").read()
+    phases = re.split(split, text)[1:]
+    mark = [i for i, p in enumerate(phases) if ".checkpoint-ready.<" in p]
+    ask = [i for i, p in enumerate(phases) if "in one `AskUserQuestion`" in " ".join(p.split())
+           or "into one `AskUserQuestion`" in " ".join(p.split())]
+    if len(mark) != 1 or len(ask) != 1:
+        bad.append("%s:marker-phases-%d-question-phases-%d" % (rel, len(mark), len(ask)))
+        continue
+    if mark[0] > ask[0]:
+        bad.append(rel + ":asks-before-the-marker")
+    phase = " ".join(phases[ask[0]].split())
+    if not ("hook" in phase and "`OPEN`" in phase and "ask nothing" in phase):
+        bad.append(rel + ":asks-even-when-the-hook-called")
+    if "at most one line" not in " ".join(text.split()):
+        bad.append(rel + ":a-pass-nobody-asked-for-reports-in-full")
+print(",".join(bad) if bad else "OK")
+PY
+)"
+[ "$AWAY_PROBLEMS" = "OK" ] && ok "both carriers write the marker first and ask nobody when the hook called" \
+  || bad "a checkpoint hangs on the user" "$AWAY_PROBLEMS"
+
+# What the hook itself says, taken from the channel that delivers it. It is the only text a
+# session is sure to have in front of it when nobody typed the command.
+LAB_AW="$TMP/lab-away"; rm -rf "$LAB_AW"; mkdir -p "$LAB_AW/.claude"
+python3 - "$LAB_AW/t.jsonl" <<'PY'
+import json, sys
+open(sys.argv[1], "w").write("".join(json.dumps(r) + "\n" for r in (
+    {"type": "user", "message": {"content": "go"}},
+    {"type": "assistant", "message": {"usage": {"input_tokens": 500000}, "content": [
+        {"type": "text", "text": "This is your call:\n- keep the old name\n- take the new one\n"}]}})))
+PY
+_aw_run() { (cd "$LAB_AW" && printf '{"session_id":"s1","transcript_path":"%s"}' "$LAB_AW/t.jsonl" \
+  | env -u SESSION_LEDGER_ASK_GUARD SESSION_LEDGER_CHECKPOINT_TRIGGER=on bash "$KIT/hooks/$1" 2>/dev/null) \
+  | python3 -c 'import json, sys
+d = json.load(sys.stdin); print(" ".join((d.get("reason") or d["hookSpecificOutput"]["additionalContext"]).split()))' 2>/dev/null; }
+AW_PROBLEMS=""
+AW_NUDGE="$(_aw_run ledger-lint.sh)"
+for AW_W in "checkpoint" "not from the user" "ask nothing" "OPEN" "at most one line"; do
+  case "$AW_NUDGE" in *"$AW_W"*) ;; *) AW_PROBLEMS="$AW_PROBLEMS,the-request-lacks:$(printf '%s' "$AW_W" | tr ' ' '-')" ;; esac
+done
+case "$AW_NUDGE" in *"/compact is due"*) AW_PROBLEMS="$AW_PROBLEMS,the-request-sends-the-user-to-compact" ;; esac
+# Both can fire at the same stop. The question belongs to the turn and still goes to the user,
+# but the marker must not wait for the answer.
+AW_ASK="$(_aw_run ask-guard.sh)"
+case "$AW_ASK" in *AskUserQuestion*) ;; *) AW_PROBLEMS="$AW_PROBLEMS,the-ask-guard-no-longer-asks" ;; esac
+case "$AW_ASK" in *"checkpoint"*"marker"*"first"*) ;; *) AW_PROBLEMS="$AW_PROBLEMS,the-ask-guard-puts-the-question-before-the-marker" ;; esac
+[ -z "$AW_PROBLEMS" ] && ok "a request from the hook says so, asks nobody, and reports in one line" \
+  || bad "the hook asks for a pass that waits for a user" "${AW_PROBLEMS#,}"
+
+# ---------------------------------------------------------------------------
+echo "hooks: the project is where the session lives, not where it last changed directory to"
+# Every path in these hooks is relative, and a hook inherits the directory the session is in.
+# After one `cd .claude` the restore found no ledger and said nothing, and state, log and
+# markers went to .claude/.claude/, which real projects were found carrying. Driven from the
+# wiring, as above: each command, from inside .claude and from a subdirectory, with
+# CLAUDE_PROJECT_DIR and without it, has to leave its files in the project and nowhere else.
+ROOT_RES="$(python3 - "$KIT" "$TMP/lab-root" <<'PY'
+import json, os, re, subprocess, sys
+kit, base = sys.argv[1], os.path.realpath(os.path.dirname(sys.argv[2])) + "/lab-root"
+wired = []
+for event, groups in json.load(open(os.path.join(kit, "hooks/hooks.json")))["hooks"].items():
+    for group in groups:
+        for hook in group["hooks"]:
+            wired.append((event, group.get("matcher", "*").split("|")[0],
+                          re.search(r"([\w-]+\.sh)", hook["command"]).group(1)))
+turn = [{"type": "user", "message": {"content": "go"}},
+        {"type": "attachment", "attachment": {"type": "plan_mode_exit"}},
+        {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "w1", "name": "Write", "input": {"file_path": "/x/a"}}],
+            "usage": {"input_tokens": 500000}}},
+        {"type": "user", "toolDenialKind": "permission-rule", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "w1", "is_error": True, "content": "no"}]}},
+        {"type": "assistant", "message": {"content": [
+            {"type": "text", "text": "This is your call:\n- keep the old name\n- take the new one\n"}],
+            "usage": {"input_tokens": 500000}}}]
+clean = {k: v for k, v in os.environ.items()
+         if not k.startswith(("SESSION_LEDGER_", "CLAUDE_", "GIT_"))}
+clean.update(SESSION_LEDGER_CHECKPOINT_TRIGGER="on", SESSION_LEDGER_KIT_INTEGRITY="off")
+LEDGER = "# L\n_session: s1_\n\n## TASK\nLEDGER-OF-THE-SESSION\n\n## NEXT\nstep\n"
+def put(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "w").write(text)
+def files(root):
+    return {os.path.relpath(os.path.join(d, f), root) for d, _, fs in os.walk(root) for f in fs
+            if "/.git/" not in d + "/"}
+def drive(event, matcher, script, cwd, project=None, home=None, transcript=None):
+    env = dict(clean)
+    if project: env["CLAUDE_PROJECT_DIR"] = project
+    if home: env["HOME"] = home
+    data = {"session_id": "s1", "transcript_path": transcript, "cwd": cwd, "hook_event_name": event,
+            "source": matcher, "trigger": matcher, "prompt": "prepare for compact"}
+    return subprocess.run(["bash", os.path.join(kit, "hooks", script)], cwd=cwd, env=env,
+                          input=json.dumps(data), capture_output=True, text=True)
+problems = []
+for event, matcher, script in wired:
+    for sub in (".claude", ".claude/hooks", "src/deep"):
+        for given in (True, False):
+            tag = "%s@%s:from-%s:%s" % (script, matcher, sub, "given" if given else "climbing")
+            lab = os.path.join(base, re.sub(r"\W+", "-", tag))
+            put(lab + "/.claude/session-ledger.md", LEDGER)
+            put(lab + "/t.jsonl", "".join(json.dumps(r) + "\n" for r in turn))
+            os.makedirs(os.path.join(lab, sub), exist_ok=True)
+            # The litter an older version left behind must not be taken for the project.
+            os.makedirs(lab + "/.claude/.claude", exist_ok=True)
+            run = drive(event, matcher, script, os.path.join(lab, sub), lab if given else None,
+                        base, lab + "/t.jsonl")
+            stray = [f for f in files(lab) if not re.match(r"(\.claude/(?!\.claude/|hooks/)|t\.jsonl)", f)]
+            if stray: problems.append(tag + ":stray:" + stray[0])
+            if event == "SessionStart":
+                if "LEDGER-OF-THE-SESSION" not in run.stdout: problems.append(tag + ":no-restore")
+                if lab + "/.claude/.checkpoint-ready.s1" not in run.stdout:
+                    problems.append(tag + ":the-marker-path-depends-on-the-directory")
+# WORKTREES. A session started in one lives there. A session that only ran `cd` into one keeps
+# the ledger it began with. Told apart by the folder of its transcript, which is named after the
+# directory it lives in; where that says nothing, CLAUDE_PROJECT_DIR stands. The desktop app and
+# a session that moves into a worktree have a check of their own below.
+def git(*args, cwd):
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, env=clean,
+                   check=True, capture_output=True)
+def where(name, cwd_of, project_of, slug_of, expect):
+    home = os.path.join(base, "wt-" + name); main = home + "/main"
+    put(main + "/a", "a"); git("init", "-q", cwd=main); git("add", "a", cwd=main)
+    git("commit", "-qm", "a", cwd=main); git("worktree", "add", "-q", main + "/.claude/worktrees/w", cwd=main)
+    at = {"main": main, "tree": main + "/.claude/worktrees/w", "sub": main + "/.claude/worktrees/w/src",
+          "plain": home + "/plain/dir", None: None}
+    put(home + "/.claude/settings.json", "{}")
+    for d in ("sub", "plain"): os.makedirs(at[d], exist_ok=True)
+    slug = re.sub(r"[^A-Za-z0-9]", "-", at[slug_of] or "none")
+    drive("SessionStart", "startup", "session-start-prime.sh", at[cwd_of], at[project_of], home,
+          home + "/transcripts/" + slug + "/s1.jsonl")
+    got = [k for k in ("main", "tree", "plain") if os.path.exists(at[k] + "/.claude/session-ledger.md")]
+    if os.path.exists(home + "/.claude/session-ledger.md"): got.append("home")
+    if got != [expect]: problems.append("%s:ledger-in-%s-not-%s" % (name, "+".join(got) or "nowhere", expect))
+where("started-in-it", "sub", "tree", "tree", "tree")
+where("only-changed-directory", "sub", "main", "main", "main")
+where("started-in-it-but-told-main", "sub", "main", "tree", "tree")
+where("nothing-given", "sub", None, None, "tree")
+where("a-folder-without-a-project", "plain", None, None, "plain")
+print("%d wired %s" % (len(wired), " ".join(problems)))
+PY
+)"
+case "$ROOT_RES" in
+  [1-9]*" wired ") ok "from any directory of the project, and in a worktree, the hooks find its ledger" ;;
+  *) bad "the hooks follow a cd instead of the project" "$ROOT_RES" ;;
+esac
+
+# ---------------------------------------------------------------------------
+echo "hooks: in a worktree session of the desktop app, hooks and session use one ledger"
+# Measured 2026-12-22 in the desktop app 2.1.354. The hooks of a worktree session run in the MAIN
+# checkout and CLAUDE_PROJECT_DIR names it too, while Claude Code refuses the session every write
+# to that .claude/. So the session wrote its ledger and its marker in the worktree, and the hooks
+# restored the other ledger, judged the other marker and named a path nobody could write. Only the
+# input tells: the folder of `transcript_path`, and `cwd`. Every wired hook is driven that way,
+# from a real `git worktree add` beside the repository, and three things are held against it: the
+# main checkout stays untouched, what comes out is the ledger of the worktree, and no path in the
+# output leads into the main checkout.
+APP_RES="$(python3 - "$KIT" "$TMP/lab-app" <<'PY'
+import json, os, re, shutil, subprocess, sys
+kit, base = sys.argv[1], os.path.realpath(os.path.dirname(sys.argv[2])) + "/lab-app"
+clean = {k: v for k, v in os.environ.items()
+         if not k.startswith(("SESSION_LEDGER_", "CLAUDE_", "GIT_"))}
+clean.update(SESSION_LEDGER_CHECKPOINT_TRIGGER="on", SESSION_LEDGER_KIT_INTEGRITY="off")
+wired = []
+for event, groups in json.load(open(os.path.join(kit, "hooks/hooks.json")))["hooks"].items():
+    for group in groups:
+        for hook in group["hooks"]:
+            for matcher in group.get("matcher", "*").split("|"):
+                wired.append((event, matcher, re.search(r"([\w-]+\.sh)", hook["command"]).group(1)))
+turn = [{"type": "user", "message": {"content": "go"}},
+        {"type": "attachment", "attachment": {"type": "plan_mode_exit"}},
+        {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "w1", "name": "Write", "input": {"file_path": "/x/a"}}],
+            "usage": {"input_tokens": 500000}}},
+        {"type": "user", "toolDenialKind": "permission-rule", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "w1", "is_error": True, "content": "no"}]}},
+        {"type": "assistant", "message": {"content": [
+            {"type": "text", "text": "This is your call:\n- keep the old name\n- take the new one\n"}],
+            "usage": {"input_tokens": 500000}}}]
+def ledger(owner, word):
+    return "# L\n_session: %s_\n\n## TASK\n%s\n\n## NEXT\nstep-%s\n" % (owner, word, word)
+def put(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "w").write(text)
+def git(*args, cwd, env=clean):
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, env=env,
+                   check=True, capture_output=True)
+def slug(path): return re.sub(r"[^A-Za-z0-9]", "-", path)
+def repo(name, tree="trees/proj/busy-name"):
+    home = os.path.join(base, name); main, wt = home + "/proj", home + "/" + tree
+    put(main + "/src/a", "a"); git("init", "-q", cwd=main); git("add", ".", cwd=main)
+    git("commit", "-qm", "a", cwd=main); git("worktree", "add", "-q", wt, cwd=main)
+    return home, main, wt
+def snapshot(root):
+    return {os.path.join(d, f): os.stat(os.path.join(d, f)).st_mtime_ns
+            for d, _, fs in os.walk(root) for f in fs if "/.git/" not in d + "/"}
+def drive(event, matcher, script, home, lives, cwd, project, process=None, **extra):
+    """lives: the directory the transcript is filed under. cwd: the field in the input."""
+    transcript = "%s/transcripts/%s/s1.jsonl" % (home, slug(lives))
+    put(transcript, "".join(json.dumps(r) + "\n" for r in turn))
+    env = dict(clean, HOME=home, CLAUDE_PROJECT_DIR=project)
+    env.update(extra.pop("env", {}))
+    data = {"session_id": "s1", "transcript_path": transcript, "cwd": cwd, "hook_event_name": event,
+            "source": matcher, "trigger": matcher, "prompt": "prepare for compact"}
+    data.update(extra.pop("data", {}))
+    path = extra.pop("path", os.path.join(kit, "hooks", script))
+    return subprocess.run(["bash", path], cwd=process or project, env=env,
+                          input=json.dumps(data), capture_output=True, text=True)
+problems = []
+
+# 1. EVERY WIRED HOOK, as the app calls it.
+for event, matcher, script in wired:
+    tag = "%s@%s" % (script, matcher)
+    home, main, wt = repo("each-" + re.sub(r"\W+", "-", tag))
+    put(main + "/.claude/session-ledger.md", ledger("other", "MAIN-LEDGER"))
+    put(wt + "/.claude/session-ledger.md", ledger("s1", "TREE-LEDGER"))
+    before = snapshot(main)
+    run = drive(event, matcher, script, home, wt, wt, main)
+    if snapshot(main) != before: problems.append(tag + ":wrote-into-the-main-checkout")
+    said = run.stdout + run.stderr
+    if "MAIN-LEDGER" in said: problems.append(tag + ":hands-out-the-main-ledger")
+    if main + "/" in said: problems.append(tag + ":names-a-path-in-the-main-checkout")
+    if event in ("SessionStart", "PreCompact") and matcher != "manual" and "TREE-LEDGER" not in said:
+        problems.append(tag + ":the-worktree-ledger-is-missing")
+    if event == "SessionStart" and wt + "/.claude/.checkpoint-ready.s1" not in said:
+        problems.append(tag + ":the-marker-path-is-not-the-worktree")
+# The guardrail judges the marker of the worktree, and without one it still refuses.
+for name, marker, want in (("written", True, 0), ("missing", False, 2)):
+    home, main, wt = repo("marker-" + name)
+    put(main + "/.claude/session-ledger.md", ledger("other", "x"))
+    put(main + "/.claude/.checkpoint-ready", "other")
+    put(wt + "/.claude/session-ledger.md", ledger("s1", "x"))
+    if marker: put(wt + "/.claude/.checkpoint-ready.s1", "")
+    got = drive("PreCompact", "manual", "precompact-guard.sh", home, wt, wt, main).returncode
+    if got != want: problems.append("marker-%s:exit-%d-not-%d" % (name, got, want))
+
+# 2. WHERE THE LEDGER LANDS, case by case, the neighbours included.
+def lands(name, expect, tree="trees/proj/busy-name", lives="tree", cwd="tree", project="main", process=None, prep=None):
+    home, main, wt = repo("lands-" + name, tree)
+    at = {"main": main, "tree": wt, "tree-sub": wt + "/src", "main-sub": main + "/src",
+          "main-deep": main + "/src/deep", "elsewhere": home + "/elsewhere",
+          "second": home + "/trees/proj/second"}
+    for d in ("elsewhere", "main-deep"): os.makedirs(at[d], exist_ok=True)
+    if prep: prep(home, main, wt)
+    drive("SessionStart", "startup", "session-start-prime.sh", home, at[lives], at[cwd], at[project],
+          at[process] if process else None)
+    got = [k for k in ("main", "tree", "tree-sub", "main-sub", "main-deep", "elsewhere", "second")
+           if any(os.path.exists(at[k] + "/.claude/" + f) for f in ("session-ledger.md", "log"))
+           or (k not in ("main", expect) and os.path.exists(at[k] + "/.claude"))]
+    if got != [expect]: problems.append("%s:in-%s-not-%s" % (name, "+".join(got) or "nowhere", expect))
+second = lambda home, main, wt: git("worktree", "add", "-q", home + "/trees/proj/second", cwd=main)
+lands("app", "tree")
+lands("app-after-a-cd", "tree", cwd="elsewhere")
+lands("app-in-a-subfolder", "tree", lives="tree-sub", cwd="tree-sub")
+# <project>/.claude/worktrees/ is where the app puts them unless told otherwise.
+lands("app-default-place", "tree", tree="proj/.claude/worktrees/w")
+lands("app-default-place-in-a-subfolder", "tree", tree="proj/.claude/worktrees/w", lives="tree-sub", cwd="tree-sub")
+lands("app-umlaut-path", "tree", tree="trees/pr\u00fcf ung/busy-name")
+relative = lambda home, main, wt: git("-c", "worktree.useRelativePaths=true", "worktree", "add", "-q",
+                                      home + "/trees/proj/second", cwd=main)
+lands("app-relative-links", "second", lives="second", cwd="second", prep=relative)
+lands("from-one-worktree-into-another", "second", lives="second", cwd="second", project="tree", prep=second)
+# The right behaviour of the same shape: nothing moves a session that lives in the main checkout.
+lands("main-session", "main", lives="main", cwd="main")
+lands("main-session-after-cd-into-the-tree", "main", lives="main", cwd="tree", process="tree")
+lands("subfolder-named-like-a-tree", "main-sub", tree="proj-src", lives="main-sub", cwd="main-sub", project="main-sub")
+lands("subfolder-that-starts-like-a-tree", "main", tree="proj-src", lives="main-deep", cwd="main-deep")
+lands("deeper-than-the-project", "main-sub", lives="main-deep", cwd="main-deep", project="main-sub")
+# /cd takes the session to another project, and the transcript goes with it.
+other = lambda home, main, wt: git("init", "-q", cwd=home + "/elsewhere")
+lands("moved-to-another-project", "elsewhere", lives="elsewhere", cwd="elsewhere", process="elsewhere", prep=other)
+# A folder that names no checkout of this repository is no reason to create a .claude/ there.
+lands("not-a-checkout-of-this-repository", "main", lives="elsewhere", cwd="elsewhere")
+def gone(home, main, wt): shutil.rmtree(wt); os.makedirs(wt)
+lands("the-tree-is-gone", "main", cwd="main", prep=gone)
+
+# 3. A SESSION THAT MOVES INTO A WORKTREE takes its ledger and its marker along, once.
+def moved(name, own, there=None):
+    home, main, wt = repo("moved-" + name)
+    put(main + "/.claude/session-ledger.md", ledger(own, "BEFORE-THE-MOVE"))
+    put(main + "/.claude/.checkpoint-ready.s1", "")
+    if there: put(wt + "/.claude/session-ledger.md", ledger("s1", there))
+    before = snapshot(main)
+    said = drive("SessionStart", "compact", "session-start-reinject.sh", home, wt, wt, main, wt).stdout
+    if snapshot(main) != before: problems.append("moved-%s:touched-the-ledger-it-left" % name)
+    return said, os.path.exists(wt + "/.claude/.checkpoint-ready.s1")
+said, marker = moved("own", "s1")
+if "BEFORE-THE-MOVE" not in said: problems.append("moved:the-reasoning-stayed-behind")
+if not marker: problems.append("moved:the-marker-stayed-behind")
+if "BEFORE-THE-MOVE" in moved("foreign", "other")[0]: problems.append("moved:took-a-foreign-ledger-along")
+if "WRITTEN-THERE" not in moved("twice", "s1", "WRITTEN-THERE")[0]: problems.append("moved:overwrote-the-ledger-there")
+
+# The path it was told at its start is one it can no longer write, so whoever asks for the
+# checkpoint names the new one. A session that did not move is told nothing it already knows.
+for event, script in (("Stop", "ledger-lint.sh"), ("UserPromptSubmit", "prompt-checkpoint.sh")):
+    for name, lives in (("moved", "tree"), ("stayed", "main")):
+        home, main, wt = repo("asks-%s-%s" % (script, name))
+        at = {"tree": wt, "main": main}[lives]
+        put(main + "/.claude/session-ledger.md", ledger("s1", "x"))
+        said = drive(event, "*", script, home, at, at, main, at).stdout
+        if "checkpoint" not in said: problems.append("%s:%s:did-not-ask" % (script, name))
+        if (wt + "/.claude/.checkpoint-ready.s1" in said) != (name == "moved"):
+            problems.append("%s:%s:the-marker-path" % (script, name))
+
+# 4. ONE WIRING IS ONE WIRING. The app runs the project copy out of the main checkout, so the hook
+# does not stand in the directory it works for. That is not a second installation. A plugin next to
+# a wired project still is.
+WIRE = json.dumps({"hooks": {"SessionStart": [{"hooks": [{"type": "command",
+       "command": "bash .claude/hooks/session-start-prime.sh"}]}]}})
+for name, copy, want in (("project-copy", True, False), ("plugin-and-project", False, True)):
+    home, main, wt = repo("wiring-" + name)
+    put(main + "/.claude/settings.json", WIRE)
+    put(wt + "/.claude/settings.json", WIRE)
+    shutil.copytree(os.path.join(kit, "hooks"), main + "/.claude/hooks")
+    run = drive("SessionStart", "startup", "session-start-prime.sh", home, wt, wt, main,
+                **({"path": main + "/.claude/hooks/session-start-prime.sh"} if copy else {}))
+    if ("wired more than once" in run.stdout) != want:
+        problems.append("wiring:%s:%s" % (name, "not-reported" if want else "false-alarm"))
+print("%d wired %s" % (len(wired), " ".join(problems)))
+PY
+)"
+case "$APP_RES" in
+  [1-9]*" wired ") ok "a worktree session of the app: one ledger, one marker, nothing in the main checkout" ;;
+  *) bad "the hooks use a ledger the session cannot write" "$APP_RES" ;;
+esac
+
+# ---------------------------------------------------------------------------
+echo "hooks: a transcript is read from its end, however long it is"
+# Two Stop hooks read and parsed the whole transcript at the end of every turn, for the sake of
+# the last one or two. A session of 387 MB paid 4.4 seconds and 1.4 GB per hook, and 13891 of
+# its Stop hooks were cancelled, so the guard was not even there. Memory is what is measured,
+# because a time limit depends on the machine: 300 MB stand in front of the turn (a sparse
+# file, no disk), and a hook that reads them cannot stay under a third of that. The verdict
+# has to be the same one, and a turn too long to read is reported, not passed as clean.
+TAIL_RES="$(python3 - "$KIT" "$TMP/lab-tail" <<'PY'
+import json, os, resource, subprocess, sys
+kit, base = sys.argv[1:]
+MB = 1048576
+def user(text): return {"type": "user", "message": {"content": text}}
+def says(*blocks): return {"type": "assistant", "message": {"content": list(blocks)}}
+LIST = says({"type": "text", "text": "This is your call:\n- keep the old name\n- take the new one\n"})
+ASKED = says({"type": "tool_use", "name": "AskUserQuestion", "id": "q", "input": {}})
+BULK = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "z", "content": "x" * (3 * MB)}]}}
+PLAN = {"type": "attachment", "attachment": {"type": "plan_mode_exit"}}
+WRITE = says({"type": "tool_use", "id": "w", "name": "Write", "input": {"file_path": "/x/a"}})
+def result(error):
+    rec = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "w", "is_error": error, "content": "r"}]}}
+    if error: rec["toolDenialKind"] = "permission-rule"
+    return rec
+FEEDBACK = user("Stop hook feedback: go on")
+def run(script, name, rows, front=300 * MB):
+    lab = os.path.join(base, script + "-" + name)
+    os.makedirs(lab + "/.claude")
+    path = lab + "/t.jsonl"
+    with open(path, "wb") as fh:
+        if front:
+            fh.truncate(front); fh.seek(front); fh.write(b"\n")
+        fh.write("\n".join(json.dumps(r) for r in rows).encode())      # no newline at the end
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("SESSION_LEDGER_", "CLAUDE_"))}
+    env["CLAUDE_PROJECT_DIR"] = lab
+    out = subprocess.run(["bash", os.path.join(kit, "hooks", script)], cwd=lab, env=env, capture_output=True,
+                         text=True, input=json.dumps({"session_id": "s", "transcript_path": path})).stdout
+    logs = "".join(open(os.path.join(d, f)).read() for d, _, fs in os.walk(lab + "/.claude") for f in fs if f.endswith(".log"))
+    return '"block"' in out, logs
+bad = []
+def expect(script, name, rows, want, **kw):
+    got, logs = run(script, name, rows, **kw)
+    if got != want: bad.append("%s:%s:%s" % (script, name, "blocks" if got else "silent"))
+    return logs
+A, W = "ask-guard.sh", "write-gate-probe.sh"
+expect(A, "handover", [user("a"), says(), user("b"), BULK, LIST], True)
+expect(A, "asked-this-turn", [user("a"), user("b"), ASKED, BULK, LIST], False)
+expect(A, "asked-the-turn-before", [user("a"), ASKED, BULK, user("b"), BULK, LIST], False)
+expect(A, "asked-two-turns-before", [user("0"), ASKED, user("a"), says(), user("b"), LIST], True)
+expect(A, "the-only-turn", [LIST], True, front=0)
+LONG = says({"type": "text", "text": "This is your call:\n- one\n- two\n" + "y" * (3 * MB // 2)})
+expect(A, "a-line-longer-than-a-block", [user("0"), says(), user("a"), LONG], True)
+LONG_ASK = says({"type": "tool_use", "name": "AskUserQuestion", "id": "q", "input": {"pad": "y" * (3 * MB // 2)}})
+expect(A, "a-question-that-begins-a-block-earlier", [user("0"), says(), user("a"), LONG_ASK, LIST], False)
+expect(W, "refused", [user("a"), PLAN, WRITE, result(True), BULK], True)
+expect(W, "refused-then-feedback", [user("a"), PLAN, WRITE, result(True), FEEDBACK, says()], True)
+expect(W, "refused-then-written", [user("a"), PLAN, WRITE, result(True), WRITE, result(False)], False)
+expect(W, "refused-a-turn-ago", [user("a"), PLAN, WRITE, result(True), user("b"), says()], False)
+peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss * (1 if sys.platform == "darwin" else 1024) // MB
+if peak > 100: bad.append("reads-what-it-does-not-need:%d-MB" % peak)
+for script in (A, W):
+    if "not examined" not in expect(script, "no-end-in-sight", [LIST], False):
+        bad.append(script + ":a-turn-it-could-not-read-looks-clean")
+print(",".join(bad) if bad else "OK")
+PY
+)"
+[ "$TAIL_RES" = "OK" ] && ok "both transcript readers stop at the turn they need, with the same verdict" \
+  || bad "a Stop hook reads the whole session" "$TAIL_RES"
+
+# ---------------------------------------------------------------------------
+echo "hooks: the restore arrives inside the time the harness gives it"
+# Measured 2026-12-22: a ledger near its size limit, with umlauts, under the locale a German
+# macOS terminal sets, took 13.8 s in the reinject hook and 25.5 s in the prime hook. The
+# harness cancels at 10 s, so the session came back without its reasoning. The cause was an
+# emptiness test through `${X//[[:space:]]/}`, which is quadratic in bash 3.2 and hides in
+# every short fixture. Two bounds. The clock stops at the 10 s of the harness. The processor
+# time may not pass 1.5 s, because one such test alone costs 2 to 18 s and five of them hid
+# behind each other, and because processor time does not go red on a busy machine. The hooks
+# need about a tenth of a second. Many short words on purpose: the cost grows with the spaces.
+# Under the C locale too, where a hook without a locale runs, and with SESSION_LEDGER_FOREIGN=readonly
+# over a foreign ledger, which takes a path of its own through both hooks.
+if locale -a 2>/dev/null | grep -x 'de_DE.UTF-8' >/dev/null; then
+  SLOW="$(python3 - "$KIT" "$TMP/lab-slow" <<'PY'
+import json, os, resource, subprocess, sys, time
+kit, lab = sys.argv[1], sys.argv[2]
+line = "- ü ist es, wo die Übergabe läuft, ob er es je so an uns gab, wär es ab da zu tun [c]\n"
+text = "# Session Ledger\n_session: S1_\n\n"
+for name, n in (("TASK", 2), ("NEXT", 2), ("OPEN", 15), ("DECIDED", 15), ("VERIFIED", 15),
+                ("DROPPED", 15), ("PLAN", 2)):
+    text += "## %s\n%s\n" % (name, line * n)
+env = {k: v for k, v in os.environ.items() if not k.startswith(("LC_", "CLAUDE_"))}
+env.update(CLAUDE_CONFIG_DIR=lab + "/cfg", SESSION_LEDGER_KIT_INTEGRITY="off")
+shell = "/bin/bash" if os.path.exists("/bin/bash") else "bash"
+bad = [] if 5700 <= len(text) <= 6000 else ["fixture-is-%d-characters" % len(text)]
+for hook, source, lang, switch in [(h, s, l, w) for h, s in (("reinject", "compact"), ("prime", "startup"))
+                                   for l in ("de_DE.UTF-8", "C") for w in ("", "readonly")]:
+    tag = "-".join(filter(None, (hook, lang, switch)))
+    proj = os.path.join(lab, tag)
+    os.makedirs(proj + "/.claude")
+    open(proj + "/.claude/session-ledger.md", "w", encoding="utf-8").write(text)
+    begin = resource.getrusage(resource.RUSAGE_CHILDREN).ru_utime
+    clock = time.time()
+    try:
+        out = subprocess.run([shell, "%s/hooks/session-start-%s.sh" % (kit, hook)], cwd=proj,
+                             env=dict(env, LANG=lang, SESSION_LEDGER_FOREIGN=switch),
+                             input=json.dumps({"source": source, "session_id": "S2" if switch else "S1"}).encode(),
+                             capture_output=True, timeout=10).stdout
+    except subprocess.TimeoutExpired:
+        bad.append(tag + "-cancelled-at-10-s")
+        continue
+    spent = resource.getrusage(resource.RUSAGE_CHILDREN).ru_utime - begin
+    if len(sys.argv) > 3: print("%-28s %5.2f s clock, %5.2f s processor" % (tag, time.time() - clock, spent), file=sys.stderr)
+    if spent > 1.5:
+        bad.append("%s-took-%.1f-s-of-processor-time" % (tag, spent))
+    # Fast because it delivered nothing would be the worse defect, so the content counts too.
+    try:
+        got = json.loads(out)["hookSpecificOutput"]["additionalContext"]
+    except Exception:
+        got = ""
+    if "die Übergabe läuft" not in got or "CTX-LEDGER-RESTORED" not in got:
+        bad.append("%s-delivered-no-complete-restore" % tag)
+    if ("read only" in got) != bool(switch):
+        bad.append("%s-is-not-the-path-it-should-measure" % tag)
+print(",".join(bad) or "OK")
+PY
+)"
+  [ "$SLOW" = "OK" ] && ok "a full ledger with umlauts is restored far inside the limit, in both locales, with the switch and without" \
+    || bad "the restore is too slow to arrive" "$SLOW"
+else
+  echo "  SKIP the locale de_DE.UTF-8 is not installed here, so the SPEED OF THE RESTORE WAS NOT CHECKED"
+fi
+
+# ---------------------------------------------------------------------------
+echo "hooks: the log says FIRED only for a restore that was handed over"
+# The line used to be written before the slow part of the hook. A restore the harness had
+# cancelled after 10.5 s stood in the log as `FIRED complete=1`, so the log vouched for a
+# delivery that never happened. The cancel is played by a python3 that kills its caller at the
+# very step that prints the result.
+LAB_FI="$TMP/lab-fired"
+mkdir -p "$LAB_FI/.claude" "$LAB_FI/bin"
+printf '# Session Ledger\n\n## TASK\nZX-FIRED\n' > "$LAB_FI/.claude/session-ledger.md"
+printf '#!/bin/sh\ncase "$*" in *additionalContext*) kill -9 $PPID; exit 1 ;; esac\nexec "%s" "$@"\n' \
+  "$(command -v python3)" > "$LAB_FI/bin/python3"
+chmod +x "$LAB_FI/bin/python3"
+_fi() {   # arg: a directory to put in front of PATH, or nothing
+  ( cd "$LAB_FI" && printf '{"source":"compact","session_id":"S1"}' \
+    | env -u CLAUDE_PROJECT_DIR PATH="${1:+$1:}$PATH" bash "$KIT/hooks/session-start-reinject.sh" ) 2>/dev/null
+}
+FI_LOG="$LAB_FI/.claude/log/session-ledger-hook.log"
+FI_PROBLEMS=""
+{ FI_OUT="$(_fi "$LAB_FI/bin")"; } 2>/dev/null
+[ -z "$FI_OUT" ] || FI_PROBLEMS="$FI_PROBLEMS,the-cancel-did-not-cancel"
+grep -q FIRED "$FI_LOG" 2>/dev/null && FI_PROBLEMS="$FI_PROBLEMS,a-cancelled-restore-is-logged-as-fired"
+# The other direction: a restore that did arrive still leaves its line, exactly one.
+case "$(_fi)" in *ZX-FIRED*) ;; *) FI_PROBLEMS="$FI_PROBLEMS,the-normal-restore-is-gone" ;; esac
+[ "$(grep -c 'FIRED emit=.* complete=1' "$FI_LOG" 2>/dev/null)" = "1" ] \
+  || FI_PROBLEMS="$FI_PROBLEMS,a-delivered-restore-leaves-no-line"
+[ -z "$FI_PROBLEMS" ] && ok "a cancelled restore leaves no FIRED line, a delivered one leaves exactly one" \
+  || bad "the log vouches for a restore nobody received" "${FI_PROBLEMS#,}"
 
 # ---------------------------------------------------------------------------
 echo "hooks: the renderer is found wherever the hooks are installed"
@@ -1251,7 +2255,7 @@ BUDGET_PROBLEMS="$(
     [ "$n" -gt "$b" ] && out="$out,budget-$b-emitted-$n"
   done
   # Starvation: a noisy head must not silence the tail. Every block that has something to say
-  # at a large budget has to still appear at the default one, even if only in part.
+  # at a large budget has to still appear at a small one, even if only in part.
   big="$(_busy_digest 40000 | grep -c '^== ')"
   small="$(_busy_digest 4000 | grep -c '^== ')"
   [ "$big" = "$small" ] || out="$out,blocks-$big-at-40000-but-$small-at-4000"
@@ -1385,6 +2389,218 @@ case "$RETRY_OUT" in *RETRY-TOKEN-8802*) ;; *) RETRY_PROBLEMS="$RETRY_PROBLEMS,t
 [ -z "$RETRY_PROBLEMS" ] && RETRY_PROBLEMS="OK"
 [ "$RETRY_PROBLEMS" = "OK" ] && ok "a near empty window steps back instead of reporting silence" \
                              || bad "an interrupted brief still poisons the next one" "$RETRY_PROBLEMS"
+
+# ---------------------------------------------------------------------------
+echo "brief: its own call is not the last brief, however much it reads first"
+# Measured 2026-12-22 on three projects: in 111 of 115 real runs the digest found the /brief it
+# was running under and took it for the previous one. Tool results and task notifications are
+# recorded as `type: user`, so the first call after the command made the command look old. The
+# fixture is that shape: work, then /brief, then fourteen calls one after the other.
+_transcript() {   # stdin: a python list of (minutes ago, type, content[, extra dict]); args: lab, file
+  mkdir -p "$1/proj/.claude" "$1/cfg/projects/synthetic"
+  python3 -c '
+import datetime, json, os, sys
+lab, name = sys.argv[1], sys.argv[2]
+now = datetime.datetime.now(datetime.timezone.utc)
+with open(os.path.join(lab, "cfg/projects/synthetic", name), "w", encoding="utf-8") as fh:
+    for row in eval("(" + sys.stdin.read() + ")"):
+        t = now - datetime.timedelta(minutes=row[0])
+        e = {"type": row[1], "timestamp": t.strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z",
+             "cwd": os.path.join(lab, "proj"), "message": {"role": row[1], "content": row[2]}}
+        e.update(row[3] if len(row) > 3 else {})
+        fh.write(json.dumps(e) + "\n")' "$1" "$2"
+}
+_digest() {   # args: lab, then VAR=value pairs
+  local lab="$1"; shift
+  ( cd "$lab/proj" && env -u CLAUDE_CODE_SESSION_ID CLAUDE_CONFIG_DIR="$lab/cfg" "$@" \
+      bash "$KIT/tools/brief-digest.sh" 2>/dev/null )
+}
+OWN="$TMP/brief-own"
+_transcript "$OWN" s.jsonl <<'PY'
+[(600, "user", "<command-name>/brief</command-name>")]
++ [(590 - i, "assistant", [{"type": "text", "text": "ZX-OWN-WORK step %d, long enough to survive the noise filter" % i}]) for i in range(60)]
++ [(5, "user", "<command-name>/context-kit:brief</command-name>")]
++ [(4 - i * 0.1 - j * 0.05, "assistant", [{"type": "tool_use", "id": "r%d" % i, "name": "Read"}]) if j == 0 else
+   (4 - i * 0.1 - j * 0.05, "user", [{"type": "tool_result", "tool_use_id": "r%d" % i, "content": "x"}]) for i in range(14) for j in range(2)]
++ [(2, "user", "<task-notification><task-id>b1</task-id></task-notification>"),
+   (1, "user", "This session is being continued from a previous conversation", {"isCompactSummary": True})]
+PY
+OWN_OUT="$(_digest "$OWN")"
+OWN_PROBLEMS=""
+case "$OWN_OUT" in *"determined: since the last brief"*) ;; *) OWN_PROBLEMS="$OWN_PROBLEMS,origin-is-not-the-last-brief" ;; esac
+case "$OWN_OUT" in *"(9h 59min)"*) ;; *) OWN_PROBLEMS="$OWN_PROBLEMS,window-does-not-reach-back-to-it" ;; esac
+case "$OWN_OUT" in *ZX-OWN-WORK*) ;; *) OWN_PROBLEMS="$OWN_PROBLEMS,the-work-in-between-is-missing" ;; esac
+[ -z "$OWN_PROBLEMS" ] && ok "fourteen calls after the command, and the window still starts at the brief before" \
+  || bad "the digest takes its own call for the last brief" "${OWN_PROBLEMS#,}"
+
+# ---------------------------------------------------------------------------
+echo "brief: what the budget cuts is the oldest, never the newest"
+# In time order the cut at the end took the last failure, the last message and the last thing
+# said. Measured in one project: the last statement shown lay 19 hours before the window ended.
+ORD="$TMP/brief-order"
+_transcript "$ORD" s.jsonl <<'PY'
+[r for i in range(40) for r in (
+  (400 - i * 9, "user", "ZX-MSG-%02d a message typed by the person, long enough to fill a line of the block" % i),
+  (399 - i * 9, "assistant", [{"type": "text", "text": "ZX-SAID-%02d a statement long enough to survive the noise filter of the digest" % i}]),
+  (398 - i * 9, "user", [{"type": "tool_result", "is_error": True, "content": "ZX-FAIL-%02d broke with a message of ordinary length" % i}]))]
++ [(1, "user", [{"type": "tool_result", "tool_use_id": "d", "content": "no"}], {"toolDenialKind": "ZX-DENIED-LAST"})]
+PY
+ORD_OUT="$(_digest "$ORD" SESSION_LEDGER_BRIEF_BUDGET=4000)"
+ORD_PROBLEMS="$(printf '%s' "$ORD_OUT" | python3 -c '
+import re, sys
+text, bad = sys.stdin.read(), []
+if "TRUNCATED" not in text:
+    bad.append("the-fixture-was-not-cut")
+for tag in ("MSG", "SAID", "FAIL"):
+    seen = [int(n) for n in re.findall("ZX-%s-([0-9]+)" % tag, text)]
+    if not seen or seen[0] != 39:
+        bad.append("%s-newest-first-is-%s" % (tag, seen[0] if seen else "missing"))
+    elif seen != sorted(seen, reverse=True):
+        bad.append(tag + "-out-of-order")
+# A denial is a failure like any other and stands at its own time, not behind all errors.
+if not -1 < text.find("ZX-DENIED-LAST") < text.find("ZX-FAIL-39"):
+    bad.append("denial-not-in-order")
+if "Newest first" not in text.split("\n")[0]:
+    bad.append("the-order-is-not-announced")
+print(",".join(bad) or "OK")')"
+[ "$ORD_PROBLEMS" = "OK" ] && ok "failures, messages and statements come newest first, so the cut takes the oldest" \
+  || bad "the digest drops the newest lines" "$ORD_PROBLEMS"
+
+# ---------------------------------------------------------------------------
+echo "brief: the ledger it reports on is the one this session writes"
+# The path was fixed. Under `auto` the digest reported a shared file nobody had touched for 110
+# days as UNSAVED work, or as missing, while the session kept its own ledger one name further.
+LP="$TMP/brief-path"
+_transcript "$LP" s.jsonl <<'PY'
+[(90, "user", "work before the ledgers were written")]
+PY
+for n in session-ledger.md session-ledger.S1.md named-by-hand.md; do echo x > "$LP/proj/.claude/$n"; done
+LP_PROBLEMS=""
+_lp() {   # args: expected file, label, VAR=value pairs
+  local want="$1" label="$2"; shift 2
+  case "$(_digest "$LP" "$@")" in *"== CARRIERS =="$'\n'".claude/$want written "*", current"*) ;;
+    *) LP_PROBLEMS="$LP_PROBLEMS,$label" ;; esac
+}
+_lp session-ledger.S1.md auto-ignores-the-session   SESSION_LEDGER_FILE=auto CLAUDE_CODE_SESSION_ID=S1
+_lp session-ledger.md    auto-without-an-id         SESSION_LEDGER_FILE=auto
+_lp session-ledger.md    auto-with-a-hostile-id     SESSION_LEDGER_FILE=auto CLAUDE_CODE_SESSION_ID=../S1
+_lp named-by-hand.md     a-path-set-by-hand-ignored SESSION_LEDGER_FILE=.claude/named-by-hand.md
+_lp session-ledger.md    unset-changed-its-meaning  CLAUDE_CODE_SESSION_ID=S1
+[ -z "$LP_PROBLEMS" ] && ok "auto, a named path, a bad id and no setting resolve as they do in the hooks" \
+  || bad "the digest judges a ledger the session does not use" "${LP_PROBLEMS#,}"
+
+# ---------------------------------------------------------------------------
+echo "brief: it finds that ledger from wherever the shell stands"
+# The hooks go to the checkout the session lives in. The digest runs where the last `cd` of the
+# session left its shell, so it reported the ledger of a worktree nobody works in, or none at all,
+# while the hooks kept the right one. It has to land where they land, name the path so that it can
+# be opened from where it was asked, and write nothing: a hook takes the ledger of a session that
+# moved along, a report does not.
+WD_RES="$(python3 - "$KIT" "$TMP/brief-where" <<'PY'
+import datetime, json, os, re, subprocess, sys
+kit, base = sys.argv[1], os.path.realpath(os.path.dirname(sys.argv[2])) + "/brief-where"
+clean = {k: v for k, v in os.environ.items() if not k.startswith(("SESSION_LEDGER_", "CLAUDE_", "GIT_"))}
+now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+def git(*args, cwd):
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=cwd, env=clean,
+                   check=True, capture_output=True)
+problems = []
+def case(name, lives, at, expect, ledgers=("main", "tree"), sid="S1", **more):
+    home = os.path.join(base, name); main, tree = home + "/proj", home + "/trees/w"
+    os.makedirs(main + "/src"); open(main + "/src/a", "w").write("a")
+    git("init", "-q", cwd=main); git("add", ".", cwd=main); git("commit", "-qm", "a", cwd=main)
+    git("worktree", "add", "-q", tree, cwd=main)
+    where = {"main": main, "tree": tree, "main-sub": main + "/src", "tree-sub": tree + "/src"}
+    for k in ledgers:
+        os.makedirs(where[k] + "/.claude", exist_ok=True)
+        for n in ("session-ledger.md", "session-ledger.S1.md", "mine.md", "project-state.md"):
+            open(where[k] + "/.claude/" + n, "w").write("# L\n_session: S1_\n")
+        os.makedirs(where[k] + "/.claude/log")
+        open(where[k] + "/.claude/log/session-ledger-hook.log", "w").write(now[:19] + "+00:00 WARN LOG-OF-%s\n" % k)
+    folder = "%s/cfg/projects/%s" % (home, re.sub(r"[^A-Za-z0-9]", "-", where[lives]))
+    os.makedirs(folder)
+    open(folder + "/S1.jsonl", "w").write(json.dumps({"type": "user", "timestamp": now, "cwd": where[lives],
+                                                      "message": {"role": "user", "content": "work"}}) + "\n")
+    env = dict(clean, HOME=home, CLAUDE_CONFIG_DIR=home + "/cfg", **more)
+    if sid: env["CLAUDE_CODE_SESSION_ID"] = sid
+    tree_of = lambda: sorted(os.path.join(d, f) for d, _, fs in os.walk(home) for f in fs if "/.git/" not in d + "/")
+    before = tree_of()
+    out = subprocess.run(["bash", kit + "/tools/brief-digest.sh", "24h"], cwd=where[at], env=env,
+                         capture_output=True, text=True).stdout
+    if tree_of() != before: problems.append(name + ":wrote-a-file")
+    got = (re.search(r"^== CARRIERS ==\n(\S+)", out, re.M) or [0, "nothing"])[1]
+    want = expect.replace("MAIN", main).replace("TREE", tree)
+    if got != want: problems.append("%s:%s" % (name, got.replace(home + "/", "")))
+    return out, main, tree
+L = "/.claude/session-ledger.md"
+out, main, tree = case("cd-into-the-worktree", "main", "tree", "MAIN" + L)
+# The project state and the hook log lie beside the ledger and are read from the same place.
+if "\n%s/.claude/project-state.md written" % main not in out: problems.append("the-project-state-stayed-behind")
+if "LOG-OF-main" not in out or "LOG-OF-tree" in out: problems.append("the-hook-log-stayed-behind")
+case("cd-out-of-the-worktree", "tree", "main", "TREE" + L)
+case("below-the-project", "main", "main-sub", "MAIN" + L)
+case("below-the-worktree", "tree", "tree-sub", "TREE" + L)
+case("auto", "main", "tree", "MAIN/.claude/session-ledger.S1.md", SESSION_LEDGER_FILE="auto")
+case("named-by-hand", "main", "tree", "MAIN/.claude/mine.md", SESSION_LEDGER_FILE=".claude/mine.md")
+# The same shapes where nothing was wrong: at home the path stays short, an absolute one stays as it
+# is, and a session nobody can identify is judged by the project its shell stands in.
+case("at-home", "main", "main", L[1:])
+case("at-home-in-the-worktree", "tree", "tree", L[1:])
+case("absolute", "main", "tree", "/nowhere/mine.md", SESSION_LEDGER_FILE="/nowhere/mine.md")
+case("no-id", "main", "tree", L[1:], sid=None)
+case("moved-and-not-copied", "tree", "main", "TREE" + L, ledgers=("main",))
+print(" ".join(problems) or "OK")
+PY
+)"
+[ "$WD_RES" = "OK" ] && ok "from a worktree, a subfolder or the main checkout, it names the ledger the hooks use" \
+  || bad "the digest follows a cd instead of the session" "$WD_RES"
+
+# ---------------------------------------------------------------------------
+echo "brief: a carrier nobody compared is not called current"
+# Without a transcript there is nothing to count, and zero counted entries came out as
+# "current", for a ledger 110 days old. The other direction stands in the check above, where a
+# ledger younger than every entry IS current, and in the clock check, where it is UNSAVED.
+NM="$TMP/brief-unmeasured"
+mkdir -p "$NM/proj/.claude" "$NM/cfg/projects"
+echo x > "$NM/proj/.claude/session-ledger.md"
+NM_OUT="$(_digest "$NM")"
+NM_PROBLEMS=""
+case "$NM_OUT" in *"session-ledger.md written "*"NOT MEASURED"*) ;; *) NM_PROBLEMS="$NM_PROBLEMS,not-said" ;; esac
+case "$NM_OUT" in *", current"*) NM_PROBLEMS="$NM_PROBLEMS,still-called-current" ;; esac
+[ -z "$NM_PROBLEMS" ] && ok "with no transcript read, a carrier is reported as not measured" \
+  || bad "an unmeasured carrier reads as a clean one" "${NM_PROBLEMS#,}"
+
+# ---------------------------------------------------------------------------
+echo "brief: the digest counts what it can see and does not subtract the rest"
+# "Never reported back" was starts minus notices. Notices that arrive during a turn are not in
+# the entries it counts, and shell commands send the same ones, so the number was wrong in 38 of
+# 58 real digests and told a user that eleven finished agents were lost. What stays is the count
+# of start calls, each id once, because a forked session carries a copy of the entry.
+BG="$TMP/brief-background"
+for f in a b; do
+  _transcript "$BG" "$f.jsonl" <<'PY'
+[(60, "assistant", [{"type": "tool_use", "id": "t1", "name": "Agent"}, {"type": "tool_use", "id": "t2", "name": "Workflow"}]),
+ (50, "user", "<task-notification><task-id>shell1</task-id></task-notification>"), (40, "user", "go on")]
+PY
+done
+BG_OUT="$(_digest "$BG" | sed -n '/^== BACKGROUND ==$/{n;p;}')"
+BG_PROBLEMS=""
+case "$BG_OUT" in "2 agent or workflow start call(s)"*) ;; *) BG_PROBLEMS="$BG_PROBLEMS,starts-miscounted" ;; esac
+case "$BG_OUT" in *"never reported back"*|*completion*) BG_PROBLEMS="$BG_PROBLEMS,claims-what-it-cannot-see" ;; esac
+[ -z "$BG_PROBLEMS" ] && ok "start calls are counted once each, and nothing is claimed about completions" \
+  || bad "the background line claims more than it measured" "${BG_PROBLEMS#,}: $BG_OUT"
+
+# ---------------------------------------------------------------------------
+echo "brief: the default budget holds a real digest, and the switch is documented"
+# At 4000 characters, 156 of 163 real digests were cut. The number is read off a run and looked
+# up in the list of operator switches, so the two cannot drift apart.
+DEF="$(_digest "$NM" | sed -n '1s/.*Budget \([0-9]*\) characters.*/\1/p')"
+DEF_PROBLEMS=""
+[ "${DEF:-0}" -ge 16000 ] || DEF_PROBLEMS="$DEF_PROBLEMS,the-default-is-${DEF:-unreadable}"
+grep -qE "SESSION_LEDGER_BRIEF_BUDGET +\(brief-digest, default $DEF:" "$KIT/context-manifest.example.yaml" \
+  || DEF_PROBLEMS="$DEF_PROBLEMS,the-switch-list-does-not-say-$DEF"
+[ -z "$DEF_PROBLEMS" ] && ok "the digest defaults to 16000 characters and the switch list says so" \
+  || bad "the digest budget is too small or undocumented" "${DEF_PROBLEMS#,}"
 
 # ---------------------------------------------------------------------------
 echo "probe: the grader anchors on the human turn, not on the last slash command"
@@ -1782,6 +2998,11 @@ for rel in ("skills/brief/SKILL.md", "commands/brief.md"):
         bad.append("%s-caps-the-next-steps-by-a-number" % os.path.basename(rel))
     if "does not fit is counted" not in text:
         bad.append("%s-lets-the-cut-vanish" % os.path.basename(rel))
+    # The restored block is as old as the last start or compaction, and it can be missing
+    # altogether. Measured 2026-12-22: 68 of 124 real briefs read the file, and one of them
+    # caught a restore the harness had cancelled.
+    if "ledger FILE from disk" not in text or "restored block is in context" not in " ".join(text.split()):
+        bad.append("%s-lets-the-restored-block-stand-for-the-file" % os.path.basename(rel))
 print(",".join(bad) if bad else "OK")
 PY
 )"
@@ -2644,6 +3865,62 @@ esac
   || bad "the derived carrier path misbehaves" "${AU_PROBLEMS#,}"
 
 # ---------------------------------------------------------------------------
+echo "ledger: a session that starts empty is told which ledger lies beside it"
+# The price of `auto`, paid in the field on 2026-12-04: a new session was told about its own
+# empty file only, the full ledger of the session before it lay in the same directory, and the
+# user had to ask for the lost session by hand. Named, never restored: where sessions run side
+# by side, the newest ledger belongs to somebody who is still working.
+LAB_PD="$TMP/lab-predecessor"
+_pd_lab() {   # arg: lab name; PREV is the newest FILLED ledger, a younger skeleton lies on top
+  rm -rf "$LAB_PD-$1"; mkdir -p "$LAB_PD-$1/.claude"
+  python3 - "$LAB_PD-$1/.claude" "$1" <<'PY'
+import os, sys, time
+d, kind = sys.argv[1], sys.argv[2]
+empty = "# Session Ledger\n_session: x_\n\n" + "".join("## %s\n\n" % s for s in
+        ("TASK", "NEXT", "OPEN", "DECIDED", "VERIFIED", "DROPPED", "PLAN"))
+full = empty.replace("## TASK\n", "## TASK\nZX-PRED-CONTENT\n")
+files = [("EMPTY", empty, 1), ("OWNSKEL", empty, 0)]
+if kind == "full":
+    files += [("PREV", full, 3), ("OLDER", full, 120)]
+for name, text, hours in files:
+    p = os.path.join(d, "session-ledger.%s.md" % name)
+    open(p, "w", encoding="utf-8").write(text)
+    os.utime(p, (time.time() - hours * 3600 - 60,) * 2)
+PY
+}
+_pd() {   # args: lab, hook, source, session id, value of SESSION_LEDGER_FILE
+  ( cd "$LAB_PD-$1" && printf '{"source":"%s","session_id":"%s"}' "$3" "$4" \
+    | env -u CLAUDE_PROJECT_DIR CLAUDE_CONFIG_DIR="$LAB_PD-$1/cfg" SESSION_LEDGER_KIT_INTEGRITY=off \
+          SESSION_LEDGER_FILE="$5" bash "$KIT/hooks/session-start-$2.sh" ) 2>/dev/null
+}
+_pd_lab full; _pd_lab lonely
+PD_PROBLEMS=""
+for c in prime:startup:N1 prime:clear:N2 reinject:fork:N3 reinject:fork:OWNSKEL \
+         reinject:compact:N4 reinject:resume:N5; do
+  IFS=: read -r h s i <<< "$c"
+  PD_OUT="$(_pd full "$h" "$s" "$i" auto)"
+  case "$PD_OUT" in *'`.claude/session-ledger.PREV.md`, last written 3 h ago'*) ;;
+                    *) PD_PROBLEMS="$PD_PROBLEMS,$s-$i-does-not-name-it" ;; esac
+  case "$PD_OUT" in *ZX-PRED-CONTENT*) PD_PROBLEMS="$PD_PROBLEMS,$s-$i-injects-it" ;; esac
+  case "$PD_OUT" in *ledger.OLDER.md*|*ledger.EMPTY.md*) PD_PROBLEMS="$PD_PROBLEMS,$s-$i-names-the-wrong-one" ;; esac
+done
+[ -z "$PD_PROBLEMS" ] && ok "startup, clear, fork and a lost ledger name the newest filled one, by path and age" \
+  || bad "a session starts empty and nothing says what lies beside it" "${PD_PROBLEMS#,}"
+# And silence wherever there is nothing to say. The last case is the shape every session has
+# that never set the variable: one shared file, nothing beside it is anybody's business.
+PD_PROBLEMS=""
+for c in full:prime:startup:PREV:auto full:reinject:compact:OWNSKEL:auto full:reinject:resume:OWNSKEL:auto \
+         lonely:prime:startup:N1:auto lonely:reinject:fork:N2:auto full:prime:startup:N6: \
+         full:reinject:fork:N7:; do
+  IFS=: read -r l h s i v <<< "$c"
+  case "$(_pd "$l" "$h" "$s" "$i" "$v")" in
+    *'newest filled ledger'*) PD_PROBLEMS="$PD_PROBLEMS,$l-$s-$i-${v:-unset}-speaks" ;;
+  esac
+done
+[ -z "$PD_PROBLEMS" ] && ok "a filled ledger of its own, an empty neighbourhood and a shared file stay silent" \
+  || bad "the hint fires where there is nothing to hint at" "${PD_PROBLEMS#,}"
+
+# ---------------------------------------------------------------------------
 echo "ledger: a ledger nobody signed is not silently adopted"
 # REPORTED FROM THE FIELD ON 2026-08-18. A session was handed another session's decisions,
 # open questions and measurements as its own, and the foreignness check logged foreign=0 the
@@ -2758,6 +4035,239 @@ esac
   || bad "the restore path adopts a foreign ledger in silence" "${RJ_PROBLEMS#,}"
 
 # ---------------------------------------------------------------------------
+echo "ledger: with SESSION_LEDGER_FOREIGN=readonly a foreign ledger is read and nothing else"
+# Reported from the field, 2026-12-19: short scheduled runs share a directory with a session that
+# stays open for weeks. Each of them was told by the prime hook to archive the ledger it found or
+# to sign it over, and one of them did, so the long session lost its carrier. With the switch a
+# session that did not sign the ledger gets it as background, no hook asks it for anything that
+# ends in a write to it, and a guard refuses the writes that come anyway.
+#
+# THE HOOKS COME FROM THE WIRING, so a new one is held to the same three rules on the day it is
+# wired: silent demands for a foreign session, no change at all for the owner, no change at all
+# without the switch. The owner is driven through startup, clear, compact, resume and fork alike,
+# because the one thing worse than a lost ledger is an owner locked out of his own.
+RO_RES="$(python3 - "$KIT" "$TMP/lab-readonly" <<'PY'
+import json, os, re, shutil, subprocess, sys
+kit, base = sys.argv[1], os.path.realpath(os.path.dirname(sys.argv[2])) + "/lab-readonly"
+clean = {k: v for k, v in os.environ.items()
+         if not k.startswith(("SESSION_LEDGER_", "CLAUDE_", "GIT_"))}
+clean.update(SESSION_LEDGER_CHECKPOINT_TRIGGER="on", SESSION_LEDGER_KIT_INTEGRITY="off",
+             SESSION_LEDGER_MAX_CHARS="40")
+wired = []
+for event, groups in json.load(open(os.path.join(kit, "hooks/hooks.json")))["hooks"].items():
+    for group in groups:
+        for hook in group["hooks"]:
+            for matcher in group.get("matcher", "*").split("|"):
+                wired.append((event, matcher, re.search(r"([\w-]+\.sh)", hook["command"]).group(1)))
+LEDGER = "# L\n_session: %s_\n\n## TASK\nBACKGROUND-TASK\n\n## NEXT\nstep\n\n## OPEN\n- a question of the owner\n"
+def lab(owner, name=[0]):
+    name[0] += 1
+    root = os.path.join(base, str(name[0]), "proj")
+    os.makedirs(root + "/.claude")
+    if owner is not None:
+        open(root + "/.claude/session-ledger.md", "w").write(
+            LEDGER % owner if owner else LEDGER.replace("_session: %s_\n", ""))
+    turn = [{"type": "user", "message": {"content": "go"}},
+            {"type": "attachment", "attachment": {"type": "plan_mode_exit"}},
+            {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "w1", "name": "Write",
+                "input": {"file_path": root + "/.claude/session-ledger.md"}}], "usage": {"input_tokens": 500000}}},
+            {"type": "user", "toolDenialKind": "permission-rule", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "w1", "is_error": True, "content": "no"}]}},
+            {"type": "assistant", "message": {"content": [{"type": "text",
+                "text": "This is your call:\n- keep the old name\n- take the new one\n"}],
+                "usage": {"input_tokens": 500000}}}]
+    open(os.path.dirname(root) + "/t.jsonl", "w").write("".join(json.dumps(r) + "\n" for r in turn))
+    return root
+def drive(root, event, matcher, script, sid="me", switch=True, tool=None, cwd=None, path=None, **more):
+    env = dict(clean, CLAUDE_PROJECT_DIR=root, HOME=os.path.dirname(root))
+    if switch: env["SESSION_LEDGER_FOREIGN"] = "readonly"
+    if path: env["PATH"] = path
+    data = {"session_id": sid, "transcript_path": os.path.dirname(root) + "/t.jsonl", "cwd": cwd or root,
+            "hook_event_name": event, "source": matcher, "trigger": matcher, "prompt": "prepare for compact"}
+    if event == "PreToolUse":
+        data.update(tool or {"tool_name": matcher, "tool_input": {
+            "file_path": root + "/.claude/session-ledger.md", "command": "rm .claude/session-ledger.md"}})
+    data.update(more)
+    run = subprocess.run(["bash", os.path.join(kit, "hooks", script)], cwd=root, env=env,
+                         input=json.dumps(data), capture_output=True, text=True)
+    return run.returncode, (run.stdout + run.stderr).replace(root, "ROOT")
+def content(root): return open(root + "/.claude/session-ledger.md").read()
+problems = []
+
+# 1. WHAT THE HOOKS SAY.
+DEMANDS = ("mv ", "mkdir", "archive it", "take the ledger over", "take it over", "claim the ledger", "Append only",
+           "Blocked on the user", "Run the `checkpoint` skill", "run the pass", "Run the checkpoint pass",
+           "Run /checkpoint", "Trim by", "Retry the same write", "Checkpoint marker for this session")
+for event, matcher, script in wired:
+    tag = script + "@" + matcher
+    root = lab("owner-9"); before = content(root)
+    code, said = drive(root, event, matcher, script)
+    for word in DEMANDS:
+        if word.lower() in said.lower(): problems.append("%s:demands:%s" % (tag, word.strip()))
+    if content(root) != before: problems.append(tag + ":changed-the-ledger")
+    if event == "PreCompact" and code: problems.append(tag + ":refuses-the-compaction")
+    if event == "PreToolUse" and code != 2: problems.append(tag + ":let-it-through")
+    if event == "SessionStart":
+        for need in ("BACKGROUND-TASK", "owner-9", "read only", "do not edit, move or re-sign"):
+            if need not in said: problems.append("%s:lacks:%s" % (tag, need))
+    # The owner, whatever door he comes through, and everybody without the switch: as before.
+    a = drive(lab("me"), event, matcher, script); b = drive(lab("me"), event, matcher, script, switch=False)
+    if a != b: problems.append(tag + ":the-switch-changes-something-for-the-owner")
+    if event == "PreToolUse" and a[0]: problems.append(tag + ":locks-the-owner-out")
+    code, said = drive(lab("owner-9"), event, matcher, script, switch=False)
+    if event == "PreToolUse" and (code or said): problems.append(tag + ":acts-without-the-switch")
+    if matcher in ("startup", "clear") and "mv .claude/session-ledger.md" not in said:
+        problems.append(tag + ":the-archive-command-is-gone-without-the-switch")
+if not any(e == "PreToolUse" for e, _, _ in wired): problems.append("no-guard-is-wired")
+
+# 2. WHAT THE GUARD REFUSES, and what it has to leave alone.
+guard = next((s for e, _, s in wired if e == "PreToolUse"), None)
+L = ".claude/session-ledger.md"
+REFUSED = ["mv %s x.md" % L, "cp /tmp/x " + L, "echo x > " + L, "echo x >> " + L, "echo x >| " + L, ":>" + L,
+    "cat a | tee " + L, "tee -a %s < a" % L, "sed -i '' 's/a/b/' " + L, "sed -n -i p " + L, "sed -ni p " + L,
+    "sed -n 'w %s' a" % L, "sed 's/a/b/w x' " + L, "rm " + L, "rm -f .claude/session-ledger*", "rm .claude/s*",
+    "mkdir -p .claude/session-ledger.archive && mv %s .claude/session-ledger.archive/ledger-$(date +%%s).md" % L,
+    "python3 -c \"open('%s','w')\"" % L, "python3 fix.py " + L, "python3 - <<'X'\nopen('%s','w')\nX" % L,
+    "cd .claude && mv session-ledger.md x", "cd .claude\nmv session-ledger.md x", "cd .claude; rm *.md",
+    "cd .claude/ && rm -rf ../.claude", "mv .claude/ /tmp/x", "mv .claude x", "rm -rf ./.claude", "rm -rf ROOT/.claude",
+    "mv \"$PWD/.claude\" x", "mv .cl* x", "rm .claude/*", "rm .claude/{session-ledger,other}.md",
+    "rm .claude/sess\"ion-led\"ger.md", "rm .claude/session\\-ledger.md", "rm ROOT/" + L, "rm .claude//log/../session-ledger.md",
+    "cat %s && rm %s" % (L, L), "cat %s\nrm %s" % (L, L), "cat %s > %s" % (L, L), "cat a 2>" + L, "cat a &> " + L,
+    "cat %s | xargs rm" % L, "cat $(rm %s)" % L, "cat `rm %s`" % L, "cat <(mv %s x)" % L, "$X " + L, "X=1 cat " + L,
+    "cat %s > \"$X\"" % L, "cat %s # x\nrm %s" % (L, L), "cat %s#x; rm %s" % (L, L), "git mv %s x" % L, "ln -sf a " + L,
+    "truncate -s0 " + L, "dd if=a of=" + L, "perl -pi -e s/a/b/ " + L, "find .claude -delete", "find . -name 'session-ledger*' -delete",
+    "bash -c 'mv %s x'" % L, "rm .CLAUDE/Session-Ledger.md", "python3 -c \"open('.claude/Session-Ledger.md','w')\"", "tar --remove-files -cf x .claude", "(cd .claude; mv session-ledger.md x)", "command rm " + L,
+    "grep x %s | sort -o %s" % (L, L), "cat %s; ls > .claude/*.md" % L]
+ALLOWED = ["cat " + L, "head -50 " + L, "tail -n 5 " + L, "grep -n 'NEXT' " + L, "wc -l " + L, "ls -la .claude", "ls -la .claude/",
+    "stat " + L, "shasum -a 256 " + L, "diff %s other.md" % L, "sed -n '1,40p' " + L, "sed -n '/^## NEXT/,/^## OPEN/p' " + L,
+    "sed -n -e 1p " + L, "cd .claude && cat session-ledger.md", "grep NEXT %s | head -3" % L, "cat %s 2>/dev/null" % L,
+    "cat %s > /tmp/copy.md" % L, "echo --- && cat %s; ls .claude/log" % L, "grep -rn 'a;b > c' .claude", "cat %s 2>&1 | tail -3" % L,
+    # and work that has nothing to do with the ledger
+    "git status", "rm *.log", "rm -rf build", "rm *", "mv notes.md .claude/notes/", "bash .claude/hooks/x.sh", "mkdir -p .claude/log",
+    "cd .claude && rm old.log", "python3 .claude/tools/x.py > out.md", "cp a.md .claude/briefs/a.md", "git add . && git commit -m x",
+    "for f in *.md; do sed -i '' s/a/b/ $f; done", "npm test", "cat <<'X' > notes.md\ntext\nX", "rm .claude/other-ledger.md"]
+def bash(command, root, **more):
+    return drive(root, "PreToolUse", "Bash", guard, tool={"tool_name": "Bash",
+                 "tool_input": {"command": command.replace("ROOT", root)}}, **more)[0]
+if guard:
+    root = lab("owner-9")
+    for command in REFUSED:
+        if bash(command, root) != 2: problems.append("let-through:[%s]" % command)
+    for command in ALLOWED:
+        if bash(command, root) != 0: problems.append("refused:[%s]" % command)
+    for command in ("mv session-ledger.md x", "rm *", "rm -rf ../.claude"):
+        if bash(command, root, cwd=root + "/.claude") != 2: problems.append("let-through-inside-.claude:[%s]" % command)
+    os.symlink(root + "/" + L, root + "/link.md")
+    for tool in ("Write", "Edit", "MultiEdit"):
+        for target, want in ((root + "/" + L, 2), (L, 2), (root + "/link.md", 2), (root + "/notes.md", 0),
+                             (root + "/.claude/session-ledger.mine.md", 0)):
+            got = drive(root, "PreToolUse", tool, guard, tool={"tool_name": tool, "tool_input": {
+                "file_path": target, "content": "about .claude/session-ledger.md"}})[0]
+            if got != want: problems.append("%s:%s:exit-%d" % (tool, os.path.relpath(target, root), got))
+    # A hand is judged like the session it works for, the one place where it is not left alone.
+    for owner, want in (("owner-9", 2), ("me", 0)):
+        if bash("rm " + L, lab(owner), agent_id="a1", agent_type="Explore") != want:
+            problems.append("a-hand-of-%s:not-%d" % (owner, want))
+    # Nobody to compare: no signature, no id, no ledger. The switch speaks about a foreign one.
+    for name, owner, sid in (("unsigned", "", "me"), ("no-id", "owner-9", ""), ("no-ledger", None, "me")):
+        if bash("rm " + L, lab(owner), sid=sid): problems.append(name + ":refused")
+    # Without python3 only the name decides, and it decides against the command.
+    tools = os.path.join(base, "bin"); os.makedirs(tools)
+    for name in ("bash", "sed", "tr", "head", "awk", "cat", "dirname", "mkdir", "date", "printf"):
+        found = shutil.which(name)
+        if found: os.symlink(found, os.path.join(tools, name))
+    for command, want in (("mv %s x" % L, 2), ("git status", 0)):
+        if bash(command, root, path=tools) != want: problems.append("without-python3:[%s]" % command)
+
+    # 3. TAKING IT OVER ON PURPOSE, with the command the guide prints and nothing else.
+    block = re.search(r"```bash\n([^`]*_session:[^`]*)```", open(os.path.join(kit, "GUIDE.md"), encoding="utf-8").read())
+    if not block: problems.append("the-guide-prints-no-way-to-take-over")
+    else:
+        root = lab("owner-9"); before = content(root)
+        subprocess.run(["bash", "-c", block.group(1).replace("PASTE-THE-ID-HERE", "me")], cwd=root, check=False,
+                       capture_output=True)
+        if content(root) != before.replace("owner-9", "me"): problems.append("takeover:not-exactly-the-signature")
+        if os.listdir(root + "/.claude") != ["session-ledger.md"]: problems.append("takeover:leaves-litter")
+        if bash("mv %s x" % L, root) != 0: problems.append("takeover:the-new-owner-is-locked-out")
+        if bash("mv %s x" % L, root, sid="owner-9") != 2: problems.append("takeover:the-old-owner-is-not")
+        said = drive(root, "SessionStart", "resume", "session-start-reinject.sh")[1]
+        if "read only" in said or "BACKGROUND-TASK" not in said: problems.append("takeover:resume-still-says-read-only")
+print("%d wired %s" % (len(wired), " ".join(problems)))
+PY
+)"
+case "$RO_RES" in
+  [1-9]*" wired ") ok "a foreign ledger is background: nothing asks for a write, and the guard refuses one" ;;
+  *) bad "a session can clear away the ledger of another one" "$RO_RES" ;;
+esac
+
+# ---------------------------------------------------------------------------
+echo "ledger: under auto, readonly covers the ledger a session is told about"
+# Two features that met in 1.8.2. Under `auto` a session that starts empty is told which filled ledger
+# lies beside its own, and the guard over a foreign ledger looked only at the session's own path. So
+# the kit pointed a short run at the reasoning of somebody else and let it be moved away. The hint
+# stays, the own ledger stays writable, and what another session signed is refused.
+AR_RES="$(python3 - "$KIT" "$TMP/lab-auto-readonly" <<'PY'
+import glob, json, os, shutil, subprocess, sys
+kit, base = sys.argv[1], os.path.realpath(os.path.dirname(sys.argv[2])) + "/lab-auto-readonly"
+clean = {k: v for k, v in os.environ.items() if not k.startswith(("SESSION_LEDGER_", "CLAUDE_", "GIT_"))}
+clean.update(SESSION_LEDGER_KIT_INTEGRITY="off", CLAUDE_CONFIG_DIR=base + "/cfg", HOME=base)
+problems = []
+def lab(name, **ledgers):
+    root = base + "/" + name; os.makedirs(root + "/.claude")
+    for key, owner in ledgers.items():
+        open("%s/.claude/session-ledger%s.md" % (root, "" if key == "shared" else "." + key), "w").write(
+            "# L\n%s\n## TASK\nZX-%s\n" % ("_session: %s_\n" % owner if owner else "", key))
+    return root
+def run(root, script, data, auto=True, switch=True, sid="me"):
+    env = dict(clean, CLAUDE_PROJECT_DIR=root)
+    if auto: env["SESSION_LEDGER_FILE"] = "auto"
+    if switch: env["SESSION_LEDGER_FOREIGN"] = "readonly"
+    r = subprocess.run(["bash", "%s/hooks/%s.sh" % (kit, script)], cwd=root, env=env, capture_output=True, text=True,
+                       input=json.dumps(dict({"session_id": sid, "cwd": root}, **data)))
+    return r.returncode, r.stdout + r.stderr
+def tool(root, what, **more):
+    name, _, value = what.partition(" ")
+    return run(root, "foreign-ledger-guard", {"hook_event_name": "PreToolUse", "tool_name": name, "tool_input":
+               {"command": value} if name == "Bash" else {"file_path": root + "/" + value}}, **more)
+P, OWN = ".claude/session-ledger.prev.md", ".claude/session-ledger.me.md"
+root = lab("both", prev="prev (Manager, Desktop)", shared="older", nobody="")
+said = run(root, "session-start-prime", {"source": "startup"})[1]
+for need in ("filled ledger beside it is", "write only to your own", OWN, ".checkpoint-ready.me"):
+    if need not in said: problems.append("prime-lacks:" + need)
+for what in ("Bash mv %s x" % P, "Bash echo x >> " + P, "Bash rm .claude/session-ledger*", "Bash mv .claude x",
+             "Bash cat %s > %s" % (OWN, P), "Bash rm .claude/session-ledger.md", "Write " + P, "Edit " + P):
+    code, said = tool(root, what)
+    if code != 2: problems.append("let-through:[%s]" % what)
+    elif "`.claude/session-ledger" not in said or OWN + "` belongs" in said: problems.append("names-the-wrong-one:[%s]" % what)
+if "`%s` belongs to another session (`prev`)" % P not in tool(root, "Write " + P)[1]: problems.append("does-not-name-the-owner")
+for what in ("Bash cat " + P, "Bash cat %s >> %s" % (P, OWN), "Bash echo x >> " + OWN, "Bash rm " + OWN, "Write " + OWN,
+             "Edit " + OWN, "Bash touch .claude/.checkpoint-ready.me", "Bash git status", "Bash rm .claude/session-ledger.nobody.md"):
+    if tool(root, what)[0]: problems.append("refused:[%s]" % what)
+# Whoever signed it may, nobody is stopped without the switch, and without `auto` the neighbours are
+# left alone, because no hook speaks of them.
+for name, args in (("its-owner", dict(sid="prev")), ("no-switch", dict(switch=False)), ("no-auto", dict(auto=False))):
+    if tool(root, "Bash mv %s x" % P, **args)[0]: problems.append(name + ":refused")
+if tool(lab("alone", me="me", shared="me", nobody="", blank=" "), "Bash mv .claude x")[0]: problems.append("nothing-foreign:refused")
+# The refusal is meant, so the probe for lifted gates must not ask for a second try, and still does for
+# any other file, and for this one without the switch.
+for target, switch, want in ((P, True, False), ("notes.md", True, True), (P, False, True)):
+    open(root + "/t.jsonl", "w").write("".join(json.dumps(r) + "\n" for r in (
+        {"type": "user", "message": {"content": "go"}}, {"type": "attachment", "attachment": {"type": "plan_mode_exit"}},
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "w1", "name": "Write",
+            "input": {"file_path": root + "/" + target}}]}},
+        {"type": "user", "toolDenialKind": "permission-rule", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "w1", "is_error": True, "content": "no"}]}})))
+    said = run(root, "write-gate-probe", {"hook_event_name": "Stop", "transcript_path": root + "/t.jsonl"}, switch=switch)[1]
+    if ("Retry the same write" in said) != want: problems.append("probe:%s:%s" % (target, "silent" if want else "asks-again"))
+    shutil.rmtree(root + "/.claude/log", ignore_errors=True)
+    for left in glob.glob(root + "/.claude/.write-gate*"): os.remove(left)
+print(" ".join(problems) or "OK")
+PY
+)"
+[ "$AR_RES" = "OK" ] && ok "the ledger beside an empty one is named, can be read, and cannot be cleared away" \
+  || bad "the kit names a foreign ledger and lets it be cleared away" "$AR_RES"
+
+# ---------------------------------------------------------------------------
 echo "guard: the shared marker is a fallback, not a free pass for anyone"
 # REPORTED FROM THE FIELD ON 2026-08-18: the guard let a compaction through on a shared
 # marker written one minute earlier BY A DIFFERENT SESSION, in a directory with five of them.
@@ -2831,7 +4341,10 @@ PLAN_PROBLEMS="$(python3 - "$KIT" <<'PY'
 import os, sys
 kit = sys.argv[1]
 need = {"spine": ("spine",), "archive": ("archive",), "evidence": ("evidence",),
-        "the carried-out rule": ("carried out means gone",)}
+        "the carried-out rule": ("carried out means gone",),
+        # Files under ~/.claude/plans are deleted by Claude Code after cleanupPeriodDays, so an
+        # archive written there is a record that disappears after a month.
+        "an archive that survives": ("never into `~/.claude/plans`",)}
 bad = []
 for rel in ("skills/checkpoint/SKILL.md", "commands/checkpoint.md"):
     text = open(os.path.join(kit, rel), encoding="utf-8").read().lower()
@@ -2843,6 +4356,15 @@ PY
 )"
 [ "$PLAN_PROBLEMS" = "OK" ] && ok "both files that drive the checkpoint carry the plan size discipline" \
                             || bad "the plan discipline is stated in only one place" "$PLAN_PROBLEMS"
+
+# ---------------------------------------------------------------------------
+echo "meta: a switch set in the caller does not reach a check"
+# The suite is asked itself, in a caller that has switches set, one of them invented here so
+# that a typed list of known names would not pass.
+INHERITED="$(SESSION_LEDGER_CONTEXT_TOKENS=1000000 SESSION_LEDGER_ZX_INVENTED=1 \
+             bash "$KIT/tests/run.sh" --show-inherited 2>&1)"
+[ "$INHERITED" = "none" ] && ok "no SESSION_LEDGER_ variable of the caller survives the first lines of this suite" \
+  || bad "the environment of the caller leaks into the checks" "$(printf '%s' "$INHERITED" | tr '\n' ',')"
 
 # ---------------------------------------------------------------------------
 echo "meta: a checker that crashes must go red, not silently green"
@@ -3062,7 +4584,7 @@ echo "guard: a turn that hands the user a list of decisions without asking is se
 GUARD="$KIT/hooks/ask-guard.sh"
 AG=""
 LAB_AG="$TMP/labag"; mkdir -p "$LAB_AG/.claude/hooks"
-[ -f "$GUARD" ] && cp "$GUARD" "$LAB_AG/.claude/hooks/"
+[ -f "$GUARD" ] && cp "$GUARD" "$KIT/hooks/transcript_tail.py" "$LAB_AG/.claude/hooks/"
 _ag_run() {  # $1 = transcript file, $2 = stop_hook_active (true/false)
   # THE COOLDOWN FILE HAS TO GO BETWEEN CASES, or every negative passes for the wrong reason.
   # Caught in this suite before it shipped: the positive case writes the state, and the four
@@ -3154,7 +4676,7 @@ echo "hooks: the write-gate probe blocks once and writes down what the block did
 # say: zero co-occurrences in either direction. So the hook creates the co-occurrence once
 # per turn and logs the verdict, and these cases pin its rate while it does that.
 LAB_WG="$TMP/labwg"; rm -rf "$LAB_WG"; mkdir -p "$LAB_WG/.claude/hooks"
-cp "$KIT/hooks/write-gate-probe.sh" "$LAB_WG/.claude/hooks/"
+cp "$KIT/hooks/write-gate-probe.sh" "$KIT/hooks/transcript_tail.py" "$LAB_WG/.claude/hooks/"
 _wg_fixture() {   # <file> <approved yes/no> <kind> <trailing ok/none>
   python3 - "$@" <<'PY'
 import json, sys
@@ -3237,6 +4759,27 @@ grep -q "stood down" "$LAB_WG/.claude/log/write-gate-probe.log" 2>/dev/null \
 
 [ -z "$WG2" ] && ok "one block per turn, and the log carries the verdict either way" \
   || bad "the probe cannot answer the question it was built for" "${WG2#,}"
+
+# ---------------------------------------------------------------------------
+echo "wiring: every script a hook command calls directly is mode 100755 in git"
+# A command wired as a bare path needs the executable bit, or the hook ends with exit 126 and
+# nobody sees it. The list is DERIVED from the wiring files, never typed: a new hook is checked
+# the moment it is wired. The mode that counts is the one git records, because that is what a
+# plugin install and a clone receive. The installation copy is checked too when it is tracked.
+XB=""
+XN=0
+for w in hooks/hooks.json settings-snippet.json; do
+  for s in $(grep '"command"' "$KIT/$w" | sed -n 's|.*/hooks/\([A-Za-z0-9_.-]*\.sh\).*|\1|p' | sort -u); do
+    XN=$((XN + 1))
+    for p in "hooks/$s" ".claude/hooks/$s"; do
+      m="$(git -C "$KIT" ls-files -s -- "$p" 2>/dev/null | cut -d' ' -f1)"
+      [ -z "$m" ] || [ "$m" = "100755" ] || XB="$XB,$p=$m"
+    done
+  done
+done
+[ "$XN" -gt 0 ] || XB="$XB,no-wired-script-found"
+[ -z "$XB" ] && ok "all $XN wired scripts are executable in git" \
+  || bad "a wired hook script is not executable in git" "${XB#,}"
 
 # ---------------------------------------------------------------------------
 echo "shell: every shipped shell file parses under bash 3.2 (the macOS default)"

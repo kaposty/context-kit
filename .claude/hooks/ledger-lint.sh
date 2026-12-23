@@ -21,11 +21,14 @@
 #
 # THE SECOND JOB, and the reason this hook is worth more than a size check: it decides when
 # a checkpoint is overdue and tells the model to run it, silently. That closes the one gap
-# the PreCompact guardrail cannot: a hook firing at compaction time reaches only the user
-# (PreCompact output never goes to the model), so by then it is too late to prepare
-# anything. Here, at the end of a turn, the model still has a turn to spend. The measure is
-# transcript growth since the last checkpoint marker, which is a proxy for "work happened",
-# the same axis the guardrail uses, and it is deliberately not sold as a context gauge.
+# the PreCompact guardrail cannot: a hook firing at compaction time can steer the summary
+# but gives the model no turn to write anything down, so by then it is too late to prepare
+# anything. Here, at the end of a turn, the model still has a turn to spend. There are two
+# measures and either one can fire the nudge: transcript growth since the last checkpoint
+# marker, which is a proxy for "work happened" and the same axis the guardrail uses, and the
+# share of the context window in use, derived from the transcript because no hook is handed
+# it. The first was never a context gauge and is still not sold as one; the second is, and it
+# needs a window size declared to it, see the overrides at the end of this block.
 #
 # Silent when healthy: a ledger within limits and a recent checkpoint produce no output.
 #
@@ -58,7 +61,16 @@
 #            SESSION_LEDGER_TOLERANCE_PCT (15),
 #            SESSION_LEDGER_LINT_COOLDOWN_MIN (180), SESSION_LEDGER_LINT=off to disable.
 #            SESSION_LEDGER_CHECKPOINT_TRIGGER=on to opt into the self-firing checkpoint
-#            (off by default), SESSION_LEDGER_CHECKPOINT_TRIGGER_KB (400) for its threshold.
+#            (off by default), and its two thresholds, either of which can fire it:
+#            SESSION_LEDGER_CHECKPOINT_TRIGGER_KB (400) for transcript growth since the last
+#            checkpoint, "off" switches this axis off and leaves the other one alone;
+#            SESSION_LEDGER_CHECKPOINT_TRIGGER_TOKENS (unset) for how full the window is, as a
+#            token count. Unset, SESSION_LEDGER_CHECKPOINT_TRIGGER_PCT (60) percent of
+#            SESSION_LEDGER_CONTEXT_TOKENS (200000) decides, and that last one is a
+#            declaration nobody checks: on a larger window every reading is judged against
+#            the wrong denominator, which a token count cannot be.
+#            SESSION_LEDGER_CHECKPOINT_STEP_TOKENS (90000) is how many further tokens it takes
+#            before a level that stays high asks again.
 # Project-agnostic. Fail-open: any error exits 0.
 
 set -uo pipefail
@@ -83,6 +95,9 @@ LOG=".claude/log/session-ledger-hook.log"
 _log() { mkdir -p "$(dirname "$LOG")" 2>/dev/null || true; printf '%s ledger-lint %s\n' "$(date -Iseconds 2>/dev/null || date)" "$1" >>"$LOG" 2>/dev/null || true; }
 
 STDIN_JSON="$(cat 2>/dev/null || true)"
+# A hand ends here, and the hook goes to the project it belongs to. See _hook_env.sh.
+_ENV_SH="$(dirname "$0")/_hook_env.sh"
+[ -f "$_ENV_SH" ] && . "$_ENV_SH"
 _SID="$(printf '%s' "$STDIN_JSON" \
   | sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
 # RESOLVE `auto` WHERE THE KNOWLEDGE IS. Reported from the field: sessions started from a
@@ -100,6 +115,23 @@ if [ "${SESSION_LEDGER_FILE:-}" = "auto" ]; then
   esac
 fi
 
+# ONE RECORD PER SESSION, and the marker the guard would judge this session by. Two sessions
+# in one directory used to share both: every turn end of the second one replaced the record
+# of the first, which then asked again each time, and a stranger's shared marker counted as
+# this session's checkpoint while its own did not. Only a plain id becomes a file name; any
+# other falls back to the shared files, which is what every session did before 1.8.1.
+case "${_SID:-}" in
+  ''|*[!a-zA-Z0-9._-]*) : ;;
+  *) TSTATE="$TSTATE.$_SID"
+     [ -e "$MARKER.$_SID" ] && MARKER="$MARKER.$_SID" ;;
+esac
+
+# Both checks end in a write to the ledger, so a foreign one that is read only ends them here.
+# In the log and not in silence, because a check that stood aside must not look like a clean one.
+if command -v _ck_readonly >/dev/null 2>&1 && _ck_readonly "$LEDGER"; then
+  _log "skip (ledger of another session, read only)"; exit 0
+fi
+
 # Both checks write into one message, delivered once at the end.
 MESSAGE=""
 _say() { MESSAGE="${MESSAGE}${1}
@@ -115,14 +147,32 @@ _mtime() {
   printf '%s' "${_v:-}"
 }
 
+# The checkpoint state file, written whole every time. It carries the KB baseline on lines
+# one to three and on line four the token level the context axis last asked at (1.8.0 kept the
+# marker's mtime there, which is what made it loop). One file rather than two: appending the
+# fourth line separately loses it the moment the other axis rewrites the first three.
+# THE GROUP AROUND IT IS NOT DECORATION. `printf ... >"$TSTATE" 2>/dev/null` suppresses
+# printf's stderr, and the message "Is a directory" is not printf's: the SHELL reports a failed
+# redirection, before printf runs, to the stderr of the enclosing command. So that one line
+# escaped to stderr whenever the state file was not writable, which for a Stop hook is the one
+# channel the whole file exists to stay out of. Redirecting the group catches it, and the exit
+# status still reports the failure, which is what both call sites below act on.
+_tstate_write() {   # $1 = token level the context axis last asked at, empty for "not yet"
+  { printf '%s\n%s\n%s\n%s\n' "$TSIZE" "$MARKER_MTIME" "$TRANSCRIPT" "${1:-}" >"$TSTATE"; } 2>/dev/null
+}
+
 # ---------------------------------------------------------------------------
 # CHECK 2: is a checkpoint overdue? Runs first because it does not depend on the ledger.
+# Two axes, either of which can fire it, and the first one is the reason the second exists.
 #
-# The baseline is the transcript size at the moment of the last checkpoint. It cannot be
-# read from the marker (a touch carries no size), so it is recorded here and re-recorded
-# whenever the marker changes, which is exactly when a checkpoint ran. Growth past the
-# threshold means work happened since; that is the same axis the PreCompact guardrail uses,
-# and it is a proxy for work, NOT a measure of how full the context window is.
+# AXIS 1, transcript growth. The baseline is the transcript size at the moment of the last
+# checkpoint. It cannot be read from the marker (a touch carries no size), so it is recorded
+# here and re-recorded whenever the marker changes, which is exactly when a checkpoint ran.
+# Growth past the threshold means work happened since; that is the same axis the PreCompact
+# guardrail uses, and it is a proxy for work, NOT a measure of how full the context window
+# is. That sentence stood here on its own for five releases and it was always an admission:
+# the quantity the checkpoint is actually racing is the window, and this axis cannot see it.
+# AXIS 2, further down, measures that one instead. Neither replaces the other.
 _checkpoint_due() {
   # OFF by default, deliberately. A checkpoint that fires itself interrupts work nobody
   # asked to have interrupted, and the user who dogfooded this named it exactly that:
@@ -131,7 +181,9 @@ _checkpoint_due() {
   # SESSION_LEDGER_CHECKPOINT_TRIGGER=on if you would rather be nudged than blocked.
   [ "${SESSION_LEDGER_CHECKPOINT_TRIGGER:-off}" = "on" ] || return 0
   TRIGGER_KB="${SESSION_LEDGER_CHECKPOINT_TRIGGER_KB:-400}"
-  case "$TRIGGER_KB" in ''|*[!0-9]*) return 0 ;; esac
+  # Not a number, "off" included, switches THIS axis off. It used to return here, which took
+  # the other axis down with it.
+  case "$TRIGGER_KB" in *[!0-9]*) TRIGGER_KB="" ;; esac
 
   TRANSCRIPT="$(printf '%s' "$STDIN_JSON" \
     | sed -n 's/.*"transcript_path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
@@ -144,12 +196,21 @@ _checkpoint_due() {
   BASE_SIZE=""
   BASE_MARKER=""
   BASE_PATH=""
+  PCT_FIRED=""
   if [ -f "$TSTATE" ]; then
     BASE_SIZE="$(sed -n '1p' "$TSTATE" 2>/dev/null)"
     BASE_MARKER="$(sed -n '2p' "$TSTATE" 2>/dev/null)"
     BASE_PATH="$(sed -n '3p' "$TSTATE" 2>/dev/null)"
+    # LINE FOUR DID NOT EXIST BEFORE 1.8.0, and a session that upgrades mid-flight brings a
+    # three-line file along. An empty read is exactly the right answer for it: the context
+    # axis has not fired yet, so such a session gets one nudge and then the same silence as
+    # everybody else. A 1.8.0 line four is an mtime, far above any level, and reads below as
+    # a level that dropped. No migration, no version field.
+    PCT_FIRED="$(sed -n '4p' "$TSTATE" 2>/dev/null)"
+    case "${PCT_FIRED:-}" in *[!0-9]*) PCT_FIRED="" ;; esac
   fi
   case "${BASE_SIZE:-}" in ''|*[!0-9]*) BASE_SIZE="" ;; esac
+  CP_DUE=""
 
   # Reset the baseline and start counting from here when any of these holds:
   #   - there is no baseline yet;
@@ -160,30 +221,178 @@ _checkpoint_due() {
   #     threshold, and the nudge would quietly stop existing after its first use;
   #   - the file shrank below the baseline, which means the same thing by another route.
   # A failed write is not fatal here, it only delays the first nudge.
+  #
+  # IT NO LONGER RETURNS HERE, and that is the one change the second axis made to this one.
+  # A fresh baseline says nothing about how full the window is, so skipping the fill check on
+  # a reset turn would mute it in exactly the two situations it is wanted in: the turn right
+  # after a checkpoint, and the first turn of a session that resumed a full window.
   if [ -z "$BASE_SIZE" ] || [ "$MARKER_MTIME" != "${BASE_MARKER:-}" ] \
      || [ "$TRANSCRIPT" != "${BASE_PATH:-}" ] || [ "$TSIZE" -lt "$BASE_SIZE" ]; then
-    printf '%s\n%s\n%s\n' "$TSIZE" "$MARKER_MTIME" "$TRANSCRIPT" >"$TSTATE" 2>/dev/null || true
-    return 0
+    # The level the other axis asked at survives a checkpoint, because the level itself does.
+    # Only a different transcript makes it meaningless.
+    [ "$TRANSCRIPT" = "${BASE_PATH:-}" ] || PCT_FIRED=""
+    _tstate_write "$PCT_FIRED" || true
+  elif [ -n "$TRIGGER_KB" ]; then
+    GROWN_KB=$(( ( TSIZE - BASE_SIZE ) / 1024 ))
+    if [ "$GROWN_KB" -ge "$TRIGGER_KB" ]; then
+      # ANTI-LOOP, same rule as the lint below: without a written baseline this would fire on
+      # every single turn, and a self-firing checkpoint on every turn is far worse than a late
+      # one. No state, no nudge. The context axis keeps whatever it had recorded, because a KB
+      # nudge is not a new checkpoint cycle.
+      if _tstate_write "$PCT_FIRED"; then
+        _log "checkpoint-nudge (${GROWN_KB}KB since marker >= ${TRIGGER_KB}KB)"
+        _say "A checkpoint is overdue: about ${GROWN_KB} KB of transcript since the last one."
+        CP_DUE=1
+      else
+        _log "checkpoint nudge suppressed (state not writable)"
+      fi
+    fi
   fi
 
-  GROWN_KB=$(( ( TSIZE - BASE_SIZE ) / 1024 ))
-  [ "$GROWN_KB" -ge "$TRIGGER_KB" ] || return 0
+  # -------------------------------------------------------------------------
+  # AXIS 2: how full the window is. Not a second opinion on the first axis, a different
+  # quantity. That one measures work done since the last checkpoint and says so in its own
+  # comment; a session can do 400 KB of small turns at a fifth of the window, and it can sit
+  # at nine tenths of it having done almost nothing since the last pass.
+  #
+  # NO HOOK IS HANDED THE FILL LEVEL [measured 2026-10-03 against the shipped binary 2.1.278:
+  # the embedded hook documentation names a token count in exactly one place, the model-change
+  # notification (context_tokens), and a Stop payload does not carry it]. It is derivable from
+  # transcript_path, which every hook does get: the last usage block on an assistant line,
+  # input_tokens + cache_creation_input_tokens + cache_read_input_tokens. In a live session
+  # that came to 320062 tokens on claude-opus-5.
+  #
+  # THE WINDOW SIZE IS IN NEITHER THE TRANSCRIPT NOR THE PAYLOAD, which is why it is a knob
+  # and not a derivation, and why the nudge has to name its base: 320062 tokens is 160 percent
+  # of 200000 and 32 percent of 1000000, so the denominator decides the verdict completely.
+  PCT_LIMIT="${SESSION_LEDGER_CHECKPOINT_TRIGGER_PCT:-60}"
+  CTX_WINDOW="${SESSION_LEDGER_CONTEXT_TOKENS:-200000}"
+  case "$PCT_LIMIT" in ''|*[!0-9]*) PCT_LIMIT="" ;; esac
+  case "$CTX_WINDOW" in ''|*[!0-9]*) CTX_WINDOW="" ;; esac
+  [ -n "$CTX_WINDOW" ] && [ "$CTX_WINDOW" -gt 0 ] || CTX_WINDOW=""
+  # A TOKEN COUNT WINS, because it has no denominator to get wrong. The percentage ships
+  # against 200000, so on a window of a million it asks at an eighth of the room.
+  TOK_LIMIT="${SESSION_LEDGER_CHECKPOINT_TRIGGER_TOKENS:-}"
+  case "$TOK_LIMIT" in
+    *[!0-9]*) _log "SESSION_LEDGER_CHECKPOINT_TRIGGER_TOKENS=$TOK_LIMIT is not a number, using the percentage"
+              TOK_LIMIT="" ;;
+  esac
+  LIMIT="$TOK_LIMIT"
+  [ -n "$LIMIT" ] || { [ -n "$PCT_LIMIT" ] && [ -n "$CTX_WINDOW" ] && LIMIT=$(( CTX_WINDOW * PCT_LIMIT / 100 )); }
+  STEP="${SESSION_LEDGER_CHECKPOINT_STEP_TOKENS:-90000}"
+  case "$STEP" in *[!0-9]*|0) STEP=90000 ;; esac
+  # ANTI-LOOP, and it needs a different rule from the one above: a percentage is a LEVEL, not
+  # a growth, so from the turn it is crossed it stays crossed until a compaction. Unguarded it
+  # would ask for a checkpoint in every single turn. 1.8.0 armed it again whenever the marker
+  # moved, and that is the same loop one step later: a checkpoint writes files, it does not
+  # empty the window [measured 2026-12-22: six requests in six turns]. So line four holds the
+  # LEVEL it asked at, and only the level decides:
+  #   - STEP further tokens are a new stretch, and get a request of their own;
+  #   - a level a tenth or more below the recorded one is a compaction. Under the threshold
+  #     that arms the axis again; above it, the new level becomes the record without a word,
+  #     since the ledger has just been restored and there is nothing to flush yet;
+  #   - anything smaller is noise. Levels slip by 3000 to 14000 tokens with no compaction in
+  #     sight [measured in a transcript of 13897 assistant lines].
+  if [ -n "$LIMIT" ]; then
+    CTX_TOKENS=""
+    if command -v python3 >/dev/null 2>&1; then
+      # NO NEW HARD DEPENDENCY, and the fallback has to be honest rather than quiet: the KB
+      # axis above needs nothing but wc, so it keeps working, and this axis says in the log
+      # that it stepped aside. A presence check on PATH is not enough, because a python3 that
+      # exists and fails returns nothing and would look exactly like an empty window.
+      #
+      # TAIL FIRST, and only as much of it as it takes. Reading a whole transcript on every
+      # Stop is a per-turn cost that grows with the session, and the usage block is normally
+      # within the last few lines. Normally is not always: a transcript routinely ends on a
+      # large tool result, so the window grows until the block is found or the file is spent.
+      # The repeated keys inside the usage block (iterations[]) are why this parses JSON
+      # instead of grepping: a text scan for the last input_tokens lands in there.
+      CTX_TOKENS="$(python3 -c 'import json, os, sys
+path = sys.argv[1]
+try:
+    size = os.path.getsize(path)
+except OSError:
+    raise SystemExit(0)
+window = 262144
+while True:
+    start = max(0, size - window)
+    with open(path, "rb") as handle:
+        handle.seek(start)
+        lines = handle.read().split(b"\n")
+    if start:
+        del lines[0]            # a partial first line cannot be parsed, and is never the last
+    total = None
+    for raw in reversed(lines):
+        raw = raw.strip()
+        if not raw.startswith(b"{"):
+            continue
+        try:
+            row = json.loads(raw.decode("utf-8", "replace"))
+        except ValueError:
+            continue
+        if not isinstance(row, dict) or row.get("type") != "assistant":
+            continue
+        message = row.get("message")
+        use = message.get("usage") if isinstance(message, dict) else None
+        if not isinstance(use, dict):
+            continue
+        total = 0
+        for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"):
+            value = use.get(key)
+            if isinstance(value, int):
+                total += value
+        if not total:
+            total = None        # an API error carries a block of zeros, not an empty window
+            continue
+        break
+    if total is not None:
+        print(total)
+        raise SystemExit(0)
+    if start == 0 or window > 16777216:
+        raise SystemExit(0)
+    window *= 4' "$TRANSCRIPT" 2>/dev/null)"
+    fi
+    case "${CTX_TOKENS:-}" in
+      ''|*[!0-9]*)
+        # One line per turn while it is degraded, on purpose. This is the shape a guard that
+        # quietly stopped existing has, and the log is the only place it can say so.
+        _log "context axis skipped (no token total from $TRANSCRIPT)"
+        CTX_TOKENS="" ;;
+    esac
+    if [ -n "$CTX_TOKENS" ]; then
+      if [ -n "$PCT_FIRED" ] && [ "$CTX_TOKENS" -le $(( PCT_FIRED - PCT_FIRED / 10 )) ]; then
+        PCT_FIRED=""
+        [ "$CTX_TOKENS" -lt "$LIMIT" ] || PCT_FIRED="$CTX_TOKENS"
+        _tstate_write "$PCT_FIRED" || true
+      fi
+      if [ "$CTX_TOKENS" -ge "$LIMIT" ] \
+         && { [ -z "$PCT_FIRED" ] || [ "$CTX_TOKENS" -ge $(( PCT_FIRED + STEP )) ]; }; then
+        if _tstate_write "$CTX_TOKENS"; then
+          _log "checkpoint-nudge (context ${CTX_TOKENS} tokens >= ${LIMIT})"
+          if [ -n "$TOK_LIMIT" ]; then
+            _say "A checkpoint is overdue: context at ${CTX_TOKENS} tokens on the last model turn, the threshold is ${TOK_LIMIT}."
+          else
+            _say "A checkpoint is overdue: context at $(( CTX_TOKENS * 100 / CTX_WINDOW )) percent of ${CTX_WINDOW} tokens (${CTX_TOKENS} counted on the last model turn)."
+          fi
+          CP_DUE=1
+        else
+          _log "context nudge suppressed (state not writable)"
+        fi
+      fi
+    fi
+  fi
 
-  # ANTI-LOOP, same rule as the lint below: without a written baseline this would fire on
-  # every single turn, and a self-firing checkpoint on every turn is far worse than a late
-  # one. No state, no nudge.
-  printf '%s\n%s\n%s\n' "$TSIZE" "$MARKER_MTIME" "$TRANSCRIPT" >"$TSTATE" 2>/dev/null || {
-    _log "checkpoint nudge suppressed (state not writable)"
-    return 0
-  }
-
-  _log "checkpoint-nudge (${GROWN_KB}KB since marker >= ${TRIGGER_KB}KB)"
-  _say "A checkpoint is overdue: about ${GROWN_KB} KB of transcript since the last one."
+  # ONE INSTRUCTION, however many axes found something. Two axes can cross in the same turn,
+  # and the remedy is the same pass either way, so the finding is per axis and the instruction
+  # is written once. Two copies of it would also be two copies to keep in step.
+  [ -n "$CP_DUE" ] || return 0
   _say "Run the \`checkpoint\` skill now, as part of this turn, without narrating it: sweep"
   _say "what happened, flush the ledger, bring the durable stores current IN PLACE (correct"
   _say "or delete what this session made false, never append a second copy), then write the"
-  _say "marker. When it is done, tell the user in one sentence that the checkpoint ran and"
-  _say "/compact is due. Nothing else about it."
+  _say "marker. This request comes from a hook, not from the user, and nobody may be there: ask nothing."
+  _say "What only the user can settle goes into OPEN, with your recommendation. Tell the user"
+  _say "at most one line about it, then go on with the work that was under way."
+  [ -n "${_CK_MARKER:-}" ] && _say "$_CK_MARKER"
   _say ""
 }
 _checkpoint_due

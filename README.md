@@ -5,7 +5,7 @@ by Mats Kaposty
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-blueviolet)](#install-as-a-claude-code-plugin)
 [![Tests](https://img.shields.io/github/actions/workflow/status/kaposty/context-kit/test.yml?label=tests)](https://github.com/kaposty/context-kit/actions/workflows/test.yml)
-[![Verification](https://img.shields.io/badge/verification-98%20assertions-blue)](#verify-then-prove)
+[![Verification](https://img.shields.io/badge/verification-136%20assertions-blue)](#verify-then-prove)
 
 **Ledger · Checkpoint · Guardrail**
 
@@ -16,14 +16,15 @@ hours ago for a good reason.
 
 This kit is the fix, and it is three things: a small file that carries the reasoning across
 the summary, a pass that brings every durable store current before you compact, and a
-guardrail that refuses an unprepared compaction. Nothing here assumes a language, a stack,
+guardrail that refuses an unprepared `/compact`. Nothing here assumes a language, a stack,
 or a repository layout.
 
 > [!IMPORTANT]
 > **`/compact` decides WHEN the context shrinks. This kit decides WHAT survives it:** the
 > reasoning is written to disk *before* the summary is taken, the durable stores are brought
-> current in the same pass, and a compaction from an unprepared state is refused rather than
-> quietly lossy.
+> current in the same pass, and a `/compact` from an unprepared state is refused rather than
+> quietly lossy. An automatic compaction is never refused. It is told what the ledger holds as
+> next, open and decided, and what was never written down is lost there as it always was.
 
 **Contents:** [Requirements](#requirements) · [Install](#install-as-a-claude-code-plugin) · [Verify, then prove](#verify-then-prove) · [Coming back](#coming-back-after-the-agent-worked-without-you) · [What you experience](#what-you-actually-experience) · [Limits](#what-it-does-not-do) · [Read next](#read-next) · [License](#license)
 
@@ -77,9 +78,10 @@ back to a plain cut, marks itself `INCOMPLETE` instead of printing the canary, a
 session-start block becomes visible text instead of a suppressed result. So the "you see
 almost nothing" promise below holds with `python3` present. No Windows support outside WSL.
 
-Measured on both: macOS with the bash 3.2 it still ships, and Ubuntu 24.04 with bash 5.2 and
-Python 3.12 on arm64, 98 of 98 green in each. Both matter for a real reason: `stat -f %m` is
-mtime on BSD and mount point on GNU, and that difference shipped a silent defect once.
+Measured on macOS with the bash 3.2 it still ships, 136 of 136 green. 1.8.0 was
+also measured on Ubuntu 24.04 with bash 5.2 and Python 3.12 on arm64; 1.8.1 and 1.8.2 have
+not been yet. Both matter for a real reason: `stat -f %m` is mtime on BSD and mount point on GNU, and
+that difference shipped a silent defect once.
 
 ## Install (as a Claude Code plugin)
 
@@ -287,7 +289,7 @@ the session, not to the source, so add it to your `.gitignore`:
 .claude/.ledger-lint-state
 .claude/.ask-guard-state
 .claude/.write-gate-probe-state
-.claude/.checkpoint-trigger-state
+.claude/.checkpoint-trigger-state*
 .claude/.effect-probe/
 .claude/log/
 .claude/.kit-backup-*/
@@ -334,6 +336,18 @@ once the ownership check settled who the one ledger belonged to, the other four 
 all to put their reasoning, and claiming or archiving it would each have destroyed somebody
 else's work.
 
+**Short runs beside a long session.** Where scheduled runs share a directory with a session that
+stays open, `SESSION_LEDGER_FOREIGN=readonly` gives them its ledger as background and refuses
+their writes to it:
+
+```json
+{ "env": { "SESSION_LEDGER_FOREIGN": "readonly" } }
+```
+
+The guard behind it reads the text of a command, so it is a lock on the door and not a wall. What
+it cannot see, and how to hand the ledger to a new session on purpose, is in
+[GUIDE](GUIDE.md), section 7.
+
 **Updating an installation.** Re-run the copy block above, and keep a backup first. A file
 listed in `.claude/.kit-adopted` is skipped by that block, but one you changed WITHOUT
 listing it is not, and that is the case the backup is for. Put it beside what it backs up,
@@ -362,7 +376,7 @@ KIT=path/to/context-kit
 find .claude/skills .claude/hooks .claude/commands .claude/tools -type d -empty -delete
 rm -f .claude/.kit-manifest .claude/.checkpoint-ready* .claude/.ledger-lint-state \
       .claude/.ask-guard-state .claude/.write-gate-probe-state \
-      .claude/.checkpoint-trigger-state
+      .claude/.checkpoint-trigger-state*
 # then take the kit's hook entries and its SESSION_LEDGER_* keys back out of
 # .claude/settings.json, and the appended block back out of CLAUDE.md
 ```
@@ -379,12 +393,12 @@ taking that path in the first place.
 Two different questions, and most tools only answer the first.
 
 ```bash
-bash tests/run.sh    # 98 assertions over the renderer, the hooks and the tools
+bash tests/run.sh    # 136 assertions over the renderer, the hooks and the tools
 ```
 
 That proves the **mechanics**: the parts behave, the budget holds, the canary is never
 printed over a damaged restore. Run it against the commit before the release shaping and many
-go red, so the net can actually fail. One of the 98 is aimed at the suite itself: a checker
+go red, so the net can actually fail. One of the 136 is aimed at the suite itself: a checker
 that dies must go red, not silently green, which is how a broken check once passed while
 measuring nothing.
 
@@ -453,11 +467,27 @@ characters shown, then 0 shown and 2664 delivered.
 You see exactly one thing: the guardrail refusing a `/compact` that would compact from an
 unprepared state. If you see anything else, that is a defect.
 
-The kit can also fire the checkpoint itself once enough work has piled up, and it ships
-**off**. A pass that starts on its own interrupts work nobody asked to interrupt, and the
-guardrail already refuses an unprepared compaction, so nothing is lost by waiting for you.
-Opt in with `"SESSION_LEDGER_CHECKPOINT_TRIGGER": "on"` if you would rather be nudged than
-blocked.
+The kit can also fire the checkpoint itself, and it ships **off**. A pass that starts on its
+own interrupts work nobody asked to interrupt, and the guardrail already refuses an unprepared
+compaction, so nothing is lost by waiting for you. Opt in with
+`"SESSION_LEDGER_CHECKPOINT_TRIGGER": "on"` if you would rather be nudged than blocked.
+
+Two things can then fire it, and either one is enough. Transcript growth since the last
+checkpoint, `SESSION_LEDGER_CHECKPOINT_TRIGGER_KB` (default 400), which says that work
+happened and nothing about how much room is left. And how full the context window is,
+`SESSION_LEDGER_CHECKPOINT_TRIGGER_PCT` (default 60), which says the opposite. **The second
+one needs you to declare the window size**, in `SESSION_LEDGER_CONTEXT_TOKENS` (default
+200000), because no hook is given it and nothing in the transcript carries it. The fill level
+itself is derived from the transcript, the denominator cannot be, and getting it wrong is not
+a rounding error: a real session measured at 320062 tokens is 160 percent of 200000 and 32
+percent of 1000000.
+
+**On a window of a million, set the threshold as a token count instead**:
+`"SESSION_LEDGER_CHECKPOINT_TRIGGER_TOKENS": "460000"` has no denominator to get wrong and wins
+over the percentage. `"SESSION_LEDGER_CHECKPOINT_TRIGGER_KB": "off"` switches the growth axis
+off by itself. A level that stays high asks again after 90000 further tokens
+(`SESSION_LEDGER_CHECKPOINT_STEP_TOKENS`) and after a compaction, never because a checkpoint
+ran. Each session keeps its own record.
 
 ## What it does not do
 

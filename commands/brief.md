@@ -13,8 +13,9 @@ user. Write no file, commit nothing, fix nothing else.
    With no argument the window is everything since the last
    run of this command, taken from the transcript. Repeat any `CUT FOR SPACE` or `INCOMPLETE`
    note in the briefing instead of hiding it.
-2. **Reasons.** Read the session ledger, and the project state file its `PLAN` section names
-   if there is one. Use them to explain the facts, do not copy them.
+2. **Reasons.** Read the session ledger FILE from disk before the report, always, even when a
+   restored block is in context: the block is older than the file. `CARRIERS` in the digest
+   names its path. Then the project state file its `PLAN` section names, if there is one. Use them to explain the facts, do not copy them.
 3. **Write six blocks in this order**, leaving out every block that has nothing in it:
    🟢 Progress, 🟡 In progress, 🔴 Blocked, 💡 Learned, ⚠️ Open problems, ➡️ Next.
    These exact words, translated but not replaced by synonyms: a heading that moves between

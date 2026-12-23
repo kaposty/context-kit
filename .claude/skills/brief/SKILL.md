@@ -68,8 +68,11 @@ that reads like a normal result is worse than no result.
 
 ### 2. Get the reasons
 
-The digest knows what happened, not why. Read the session ledger and, if the project keeps
-one, the project state file named in the ledger's `PLAN` section. They carry the decisions,
+The digest knows what happened, not why. Read the session ledger FILE from disk before you
+write the report, always, even when a restored block is in context: the block is the state at
+the last session start or compaction, the file is the state now. `CARRIERS` in the digest
+names its path. Then, if the project keeps one, the project state file named in the ledger's
+`PLAN` section. They carry the decisions,
 the dropped paths and the open questions. Do not repeat their content wholesale: use them to
 explain what the facts show.
 
@@ -205,7 +208,7 @@ dismissed, and a question asked before the report is a question asked without it
   network gives the same result (#3021)  [measured]
 
 ### 🟡 In progress
-- **3 background agents started, none reported back**  [measured]
+- **The timezone case of the hardening plan** is under way, two of five parts done  [read]
 - Working tree has 2 uncommitted paths  [measured]
 
 ### 🔴 Blocked

@@ -17,9 +17,11 @@
     "age (chats are timeless, and a clock that retires a ledger strands live conversations);",
     "'compact'/'resume' hand the reasoning back.",
     "",
-    "PreCompact matcher 'manual': the guardrail only guards a manual /compact. It fails",
-    "open on any error and lets any other trigger through, so it can never trap",
-    "you in a window you cannot compact. It blocks on a missing marker AND on a marker",
+    "PreCompact matcher 'manual|auto': the guardrail refuses only a manual /compact. It fails",
+    "open on any error and always lets an automatic one through, so it can never trap",
+    "you in a window you cannot compact. Whatever passes is told what the ledger holds as",
+    "next, open and decided. An install still wired to 'manual' alone keeps working and",
+    "leaves the automatic compaction uninformed. It blocks on a missing marker AND on a marker",
     "sitting over an empty ledger, so a checkpoint that captured nothing does not pass.",
     "",
     "UserPromptSubmit -> prompt-checkpoint.sh: asking for the checkpoint in words has to keep",
@@ -35,16 +37,51 @@
     "the user. (1) It warns when the ledger outgrows its budget or grows sections outside",
     "the canonical seven; that exists because the prose instruction to keep the ledger small",
     "was measured against a real session and lost (177 lines / 18 KB, 13 sections).",
-    "(2) OPT-IN, off by default: it can fire the checkpoint by itself once the transcript",
-    "has grown past SESSION_LEDGER_CHECKPOINT_TRIGGER_KB (400) since the last marker. That",
-    "is the one thing the PreCompact guardrail cannot do, because PreCompact output reaches",
-    "only the user and never the model. It ships off anyway: a pass that fires itself",
-    "interrupts work nobody asked to interrupt, and the guardrail already refuses an",
-    "unprepared /compact, so nothing is lost by waiting for the human to fire it.",
+    "(2) OPT-IN, off by default: it can fire the checkpoint by itself, on either of two",
+    "axes. Transcript growth past SESSION_LEDGER_CHECKPOINT_TRIGGER_KB (400) since the last",
+    "marker, which is a proxy for work done and no gauge of the window; and the share of the",
+    "context window in use past SESSION_LEDGER_CHECKPOINT_TRIGGER_PCT (60) percent of",
+    "SESSION_LEDGER_CONTEXT_TOKENS (200000). That is the one thing the PreCompact guardrail",
+    "cannot do, because its output steers the summary but buys no turn to prepare in. It ships",
+    "off anyway: a pass that fires itself interrupts work nobody asked to interrupt, and the",
+    "guardrail already refuses an unprepared /compact, so nothing is lost by waiting for the",
+    "human to fire it.",
+    "",
+    "SESSION_LEDGER_CONTEXT_TOKENS IS A DECLARATION, NOT A MEASUREMENT, and it is the one",
+    "value here nothing can check for you. No hook is handed the fill level: measured on",
+    "2026-10-03 against the shipped binary, the hook documentation names a token count in one",
+    "place only, the model-change notification, and a Stop payload does not carry it. The",
+    "level is therefore derived from the transcript, which every hook does get (the last",
+    "usage block on an assistant line, input_tokens plus both cache fields). The window SIZE",
+    "is in neither the transcript nor the payload, so it has to be typed somewhere, and a wrong",
+    "number is not a rounding error: a real session at 320062 tokens is 160 percent of 200000",
+    "and 32 percent of 1000000. SESSION_LEDGER_CHECKPOINT_TRIGGER_TOKENS gives the threshold",
+    "as a token count instead, wins over the percentage and needs no window size; it is the",
+    "one to use on a window of a million. SESSION_LEDGER_CHECKPOINT_TRIGGER_KB=off switches",
+    "the growth axis off alone. There is no separate off switch for the percentage axis:",
+    "SESSION_LEDGER_CHECKPOINT_TRIGGER=off stops both, and a value of",
+    "SESSION_LEDGER_CHECKPOINT_TRIGGER_PCT far above any level you will reach mutes this one",
+    "while the KB axis keeps working. Not 101, which a real session has already passed.",
+    "A level stays crossed once it is crossed, so this axis asks again only after another",
+    "SESSION_LEDGER_CHECKPOINT_STEP_TOKENS (90000) or after a compaction, and a checkpoint",
+    "does not arm it, because a checkpoint does not lower the level.",
+    "",
+    "NONE OF THE PERCENTAGE AND TOKEN KEYS IS IN THE env BLOCK BELOW, on purpose, and all work:",
+    "unset they take the defaults named above, 60 percent of 200000 tokens. The env block is",
+    "committable and therefore repository wide, while a window size is a property of the",
+    "machine, the plan and the model a session runs on. Typing 200000 there pins everybody",
+    "who shares the repository to one window, and the one who runs on a larger one gets every",
+    "reading judged against the wrong denominator. Set it where it is true: the env block of a",
+    "settings.local.json, or the environment of the session itself.",
+    "",
     "Both are delivered as hookSpecificOutput.additionalContext with exit code 0, so they",
     "reach the model as a system reminder and never appear in the transcript. Rate-limited,",
     "so neither can nag every turn. Off switches: SESSION_LEDGER_LINT=off for the size",
     "check. Opt into the self-firing pass with SESSION_LEDGER_CHECKPOINT_TRIGGER=on.",
+    "",
+    "SESSION_LEDGER_FOREIGN=readonly is for a directory where short scheduled runs share the",
+    "ledger of a session that stays open: they get it as background, no hook asks them for a",
+    "write to it, and the PreToolUse hook below refuses one. Unset, that hook does nothing.",
     "",
     "The SESSION_LEDGER_* env values above are what the hooks actually read: the manifest",
     "documents intent, the shell hooks take env vars. Keep the two in sync.",
@@ -106,7 +143,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ".claude/hooks/session-start-prime.sh",
+            "command": "\"${CLAUDE_PROJECT_DIR}\"/.claude/hooks/session-start-prime.sh",
             "timeout": 10
           }
         ]
@@ -116,7 +153,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ".claude/hooks/session-start-reinject.sh",
+            "command": "\"${CLAUDE_PROJECT_DIR}\"/.claude/hooks/session-start-reinject.sh",
             "timeout": 10
           }
         ]
@@ -126,7 +163,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": ".claude/hooks/session-start-reinject.sh",
+            "command": "\"${CLAUDE_PROJECT_DIR}\"/.claude/hooks/session-start-reinject.sh",
             "timeout": 10
           }
         ]
@@ -134,11 +171,11 @@
     ],
     "PreCompact": [
       {
-        "matcher": "manual",
+        "matcher": "manual|auto",
         "hooks": [
           {
             "type": "command",
-            "command": ".claude/hooks/precompact-guard.sh",
+            "command": "\"${CLAUDE_PROJECT_DIR}\"/.claude/hooks/precompact-guard.sh",
             "timeout": 10
           }
         ]
@@ -150,17 +187,17 @@
         "hooks": [
           {
             "type": "command",
-            "command": ".claude/hooks/ledger-lint.sh",
+            "command": "\"${CLAUDE_PROJECT_DIR}\"/.claude/hooks/ledger-lint.sh",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": ".claude/hooks/ask-guard.sh",
+            "command": "\"${CLAUDE_PROJECT_DIR}\"/.claude/hooks/ask-guard.sh",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": ".claude/hooks/write-gate-probe.sh",
+            "command": "\"${CLAUDE_PROJECT_DIR}\"/.claude/hooks/write-gate-probe.sh",
             "timeout": 10
           }
         ]
@@ -172,7 +209,19 @@
         "hooks": [
           {
             "type": "command",
-            "command": ".claude/hooks/prompt-checkpoint.sh",
+            "command": "\"${CLAUDE_PROJECT_DIR}\"/.claude/hooks/prompt-checkpoint.sh",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Write|Edit|MultiEdit|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PROJECT_DIR}\"/.claude/hooks/foreign-ledger-guard.sh",
             "timeout": 10
           }
         ]

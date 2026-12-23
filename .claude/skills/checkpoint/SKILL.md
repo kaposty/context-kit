@@ -105,10 +105,12 @@ puts it:
   the reasoning behind a call. Written once, read rarely, and it belongs in its own file
   next to the plan or in a clearly marked section below the spine. Never between endpoints.
 - **The archive** is finished work. **Carried out means gone from the spine**, exactly as in
-  the ledger: a done endpoint moves to a `done` or `archive` file with its date and its
-  outcome, and nothing reads that file again. Deleting is wrong, it is the record of why the
-  thing looks the way it does; leaving it in the spine is also wrong, it is paid for on
-  every future read.
+  the ledger: a done endpoint moves to a `done` or `archive` file inside the project with its
+  date and its outcome, and nothing reads that file again. Never into `~/.claude/plans`, even
+  when the plan lives there: Claude Code deletes files in it after `cleanupPeriodDays`, 30
+  days by default [documentation, code.claude.com/docs/en/claude-directory, read 2026-12-22].
+  Deleting is wrong, it is the record of why the thing looks the way it does; leaving it in
+  the spine is also wrong, it is paid for on every future read.
 
 So this phase has a second half: after syncing, look at what the spine now costs. If it has
 outgrown a comfortable read, move the finished endpoints out and say in one line that you
@@ -201,21 +203,10 @@ The test for this phase: after it, is there any durable file in the project whos
 this session made **false or incomplete**? If yes, the phase is not done. "Context must
 never be stale, anywhere" is the bar.
 
-### 7. Put what is blocked on you to you
-
-A checkpoint that carries a user dependent blockage into the compaction makes the exact
-mistake this step exists against: after the compaction the blockage is still there, one
-window later, and nobody was asked. So before the green light, whatever in `OPEN` stands in
-the way of `NEXT` and only the user can settle goes to them in one `AskUserQuestion` call,
-at most four, the recommendation as the first option with its reason in the description.
-Only what blocks `NEXT`, never the whole section, and no call at all when nothing is
-blocked on them. Where the tool does not exist, the same questions are the last lines of
-the reply, numbered.
-
-### 8. Green light (content check, then write the marker)
+### 7. Content check, then write the marker
 **First, a content check.** The marker asserts "the context is prepared", so it must not
 sit on top of an empty ledger. If this session genuinely had reasoning (decisions,
-verified facts, dropped paths) but the ledger is still empty after phases 1 to 7, the
+verified facts, dropped paths) but the ledger is still empty after phases 1 to 6, the
 checkpoint did not do its job: go back and flush it. A fresh marker over a hollow ledger
 is a false "preserved" signal, and it is exactly what the freshness guardrail cannot catch
 on its own, because the guardrail checks recency, not content. The only legitimate empty
@@ -227,8 +218,11 @@ marker is per session**, and the session-start block named the exact path: look 
 `Checkpoint marker for this session:` and write that file.
 
 ```bash
-mkdir -p .claude && touch .claude/.checkpoint-ready.<the id from that line>
+touch "<project>/.claude/.checkpoint-ready.<id>"   # the whole path from that line
 ```
+
+Take the path whole. A relative one follows the last `cd`, and after `cd .claude` it lands in
+`.claude/.claude/`, where no hook looks for it.
 
 If you genuinely cannot find the path (no session-start block in context and none in the
 transcript), write your session id into `.claude/.checkpoint-ready` instead
@@ -247,9 +241,31 @@ hook blocks `/compact` unless this marker is fresh. The guardrail is idle-aware:
 ledger has not changed since the marker, `/compact` passes regardless of clock age (prepare
 at night, compact in the morning); the time window (default 8h,
 `SESSION_LEDGER_CHECKPOINT_MAX_AGE_MIN`) only bites when work happened since. Write the
-marker only after phases 1 to 7 are genuinely done, never as the first step.
+marker only after phases 1 to 6 are genuinely done, never as the first step, and before
+phase 8: a question can wait for hours, and a pass that waits with it has no marker.
 
-Then finish with a hand-off of **at most four lines**:
+### 8. Put what is blocked on you to you
+**Did a hook ask for this pass, rather than the user? Then ask nothing.** The request says so
+itself. Nobody may be there to answer, and an open question stops the session. Write what
+only the user can settle into `OPEN`, beginning with `QUESTION:` and your recommendation, touch the
+marker again, and go on.
+
+
+A checkpoint that carries a user dependent blockage into the compaction makes the exact
+mistake this step exists against: after the compaction the blockage is still there, one
+window later, and nobody was asked. So once the marker is written, whatever in `OPEN` stands in
+the way of `NEXT` and only the user can settle goes to them in one `AskUserQuestion` call,
+at most four, the recommendation as the first option with its reason in the description.
+Only what blocks `NEXT`, never the whole section, and no call at all when nothing is
+blocked on them. Where the tool does not exist, the same questions are the last lines of
+the reply, numbered. An answer goes into the ledger, and then touch the marker
+again, so the pass covers it.
+
+**After a pass a hook asked for, the hand-off is at most one line**, and none at all is fine:
+the user asked for nothing and has nothing to do, the compaction runs by itself or when they
+want it. Then carry on with the work that was under way.
+
+After a pass the user asked for, finish with a hand-off of **at most four lines**:
 - one line on what was persisted (ledger updated, plan synced, N decisions / M verified
   captured),
 - the "what is next" line, so it survives verbatim,

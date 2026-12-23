@@ -34,8 +34,33 @@ version: 1
 #       SESSION_LEDGER_LINT=off              (ledger-lint kill switch)
 #       SESSION_LEDGER_CHECKPOINT_TRIGGER_KB (ledger-lint, default 400: transcript growth
 #                                             since the last checkpoint before the hook
-#                                             tells the model to run one)
-#       SESSION_LEDGER_CHECKPOINT_TRIGGER=off (that nudge alone, kill switch)
+#                                             tells the model to run one; "off" switches
+#                                             this axis off and leaves the other one alone)
+#       SESSION_LEDGER_CHECKPOINT_TRIGGER_TOKENS (ledger-lint, unset: the threshold of the
+#                                             second axis as a token count, wins over the
+#                                             percentage below and needs no window size)
+#       SESSION_LEDGER_CHECKPOINT_STEP_TOKENS (ledger-lint, default 90000: how many further
+#                                             tokens before a level that stays high asks
+#                                             again)
+#       SESSION_LEDGER_CHECKPOINT_TRIGGER_PCT (ledger-lint, default 60: the second axis of
+#                                             the same nudge, the share of the context
+#                                             window in use, derived from the transcript)
+#       SESSION_LEDGER_CONTEXT_TOKENS        (ledger-lint, default 200000: the denominator
+#                                             for that percentage. A declaration, not a
+#                                             measurement, because the window size is in
+#                                             neither the transcript nor the hook payload.
+#                                             It is an operator switch and not project
+#                                             policy for the same reason: it belongs to the
+#                                             machine and the plan a session runs on, not
+#                                             to the repository)
+#       SESSION_LEDGER_CHECKPOINT_TRIGGER=off (that nudge alone, both axes, kill switch)
+#       SESSION_LEDGER_BRIEF_BUDGET          (brief-digest, default 16000: characters the
+#                                             briefing digest may print, the oldest lines
+#                                             are cut first)
+#       SESSION_LEDGER_FOREIGN=readonly      (all hooks, unset: a ledger signed by another
+#                                             session is background, nothing asks for a
+#                                             write to it, and foreign-ledger-guard refuses
+#                                             one, under `auto` for each one beside the own)
 #   Set all of them in the `env` block of .claude/settings.json, which is committable.
 #
 # - Fields NOT read by anything today (they document intent, they do not configure):

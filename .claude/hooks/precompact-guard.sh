@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # precompact-guard.sh: Checkpoint guardrail, the PreCompact half of the manual system.
 #
-# Wire to: PreCompact, matcher "manual"
+# Wire to: PreCompact, matcher "manual|auto"
 #
 # What it enforces: /compact only goes through after the `checkpoint` skill has run,
 # because the checkpoint is what curates the durable context (flush ledger, sync plan,
@@ -11,16 +11,22 @@
 # disk (`.claude/.checkpoint-ready`); this hook reads it and blocks /compact unless the
 # marker is fresh.
 #
+# THE SECOND JOB: every compaction that goes through is told what the ledger holds under NEXT,
+# OPEN and DECIDED. What this hook prints on exit 0 becomes instructions for the summary
+# [documentation, not measured here: Claude Code hooks reference, "PreCompact output", read
+# 2026-12-22]. Until 1.8.1 this kit said no hook could do that.
+#
 # Contract used (Claude Code hooks):
-#   exit 0            -> allow the compaction (marker fresh, or fail-open on any error)
+#   exit 0            -> allow the compaction (marker fresh, or fail-open on any error),
+#                        stdout is handed to the summary
 #   exit 2 + stderr   -> BLOCK the compaction, stderr is shown to the user
 #
 # Design choices:
 #   - FAIL-OPEN. A bug in this hook must never trap the user in a window they cannot
 #     compact. Any error path (no stat, unreadable marker, weird stdin) -> exit 0.
-#   - MANUAL only, in the wiring and again in the code. This guard exists to make a
-#     deliberate /compact deliberate, so any other trigger is let through: a compaction
-#     nobody asked for is not a place where blocking helps.
+#   - ONLY A MANUAL ONE IS EVER REFUSED. This guard exists to make a deliberate /compact
+#     deliberate. An automatic compaction is always let through: nobody is there to run the
+#     checkpoint, and refusing one that answers a full window fails the request instead.
 #   - IDLE-AWARE. The axis is not wall-clock but "did work happen since the checkpoint".
 #     If the ledger has not been written since the marker, /compact passes regardless of
 #     age (prepare at night, compact in the morning). The time window only applies once
@@ -66,17 +72,56 @@ _log() {
   printf '%s precompact-guard %s\n' "$(date -Iseconds 2>/dev/null || date)" "$1" >>"$LOG" 2>/dev/null || true
 }
 
-# Fail-open helper: anything unexpected -> allow.
-_allow() { _log "allow ($1)"; exit 0; }
+# What the summary is told. Bounded per section, so a long DECIDED cannot push OPEN out, and
+# in total far below the 10000 characters the harness cuts at. A ledger signed by another
+# session steers nothing: its open items are not this session's, and a summary that carried
+# them would plant a foreign task where no later check can see it. No python3, no ledger, or
+# nothing under the three headers: silence, and the compaction goes ahead as it always did.
+_steer() {
+  [ -s "$LEDGER" ] || return 0
+  python3 -I - "$LEDGER" "$SID" <<'PY' 2>/dev/null || true
+import re, sys
+path, sid = sys.argv[1:]
+text = open(path, encoding="utf-8", errors="replace").read()
+owner = re.search(r"(?m)^_session: (\S+)", text)
+if sid and owner and owner.group(1).rstrip("_") != sid:
+    raise SystemExit
+parts, name = {}, None
+for line in text.splitlines():
+    if line.startswith("## "):
+        word = re.search(r"[A-Za-z]+", line)
+        name = word.group(0) if word else None
+    elif name in ("NEXT", "OPEN", "DECIDED") and line.strip():
+        parts.setdefault(name, []).append(line.rstrip())
+if not parts:
+    raise SystemExit
+out = ["Instructions for this summary, from the session ledger at `%s`." % path,
+       "The ledger is the source: name that path in the summary as the place to read on.",
+       "What is listed under OPEN stays open. Do not report it as done or decided unless the",
+       "conversation shows that it was."]
+for name, cap in (("NEXT", 1000), ("OPEN", 2500), ("DECIDED", 2500)):
+    if name not in parts:
+        continue
+    out += ["", "## " + name]
+    used = 0
+    for line in parts[name]:
+        room = cap - used
+        if len(line) >= room:
+            out += ([line[:room]] if not used else []) + ["(cut here, the rest is in the ledger)"]
+            break
+        out.append(line)
+        used += len(line) + 1
+sys.stdout.buffer.write(("\n".join(out) + "\n").encode("utf-8"))
+PY
+}
+
+# Every way through ends here. Fail-open: anything unexpected -> allow.
+_allow() { _log "allow ($1)"; _steer; exit 0; }
 
 STDIN_JSON="$(cat 2>/dev/null || true)"
-
-# PreCompact stdin carries a "trigger" ("manual" | "auto"). Only guard manual ones.
-TRIGGER="$(printf '%s' "$STDIN_JSON" \
-  | sed -n 's/.*"trigger"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
-if [ -n "$TRIGGER" ] && [ "$TRIGGER" != "manual" ]; then
-  _allow "trigger=$TRIGGER, not manual"
-fi
+# A hand ends here, and the hook goes to the project it belongs to. See _hook_env.sh.
+_ENV_SH="$(dirname "$0")/_hook_env.sh"
+[ -f "$_ENV_SH" ] && . "$_ENV_SH"
 
 # Only a plain id may become part of a filename. Anything else is treated as no id at all,
 # which lands in the fail-open branch below rather than anywhere near a path.
@@ -97,6 +142,17 @@ if [ "${SESSION_LEDGER_FILE:-}" = "auto" ]; then
     *) LEDGER=".claude/session-ledger.${SID}.md" ;;
   esac
 fi
+
+# PreCompact stdin carries a "trigger" ("manual" | "auto"). Only manual ones can be refused.
+TRIGGER="$(printf '%s' "$STDIN_JSON" \
+  | sed -n 's/.*"trigger"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
+if [ -n "$TRIGGER" ] && [ "$TRIGGER" != "manual" ]; then
+  _allow "trigger=$TRIGGER, not manual"
+fi
+
+# A checkpoint writes the ledger. Where that is another session's and read only, there is nothing
+# to demand, and refusing the compaction until it happens would lock this session in.
+command -v _ck_readonly >/dev/null 2>&1 && _ck_readonly "$LEDGER" && _allow "ledger of another session, read only"
 
 if [ -n "$SID" ]; then
   MARKER=".claude/.checkpoint-ready.$SID"
@@ -253,16 +309,14 @@ GRACE=30
 if [ -f "$LEDGER" ]; then
   LMTIME="$(_mtime "$LEDGER")"          # same portability trap as above
   if [ -n "$LMTIME" ] && [ "$LMTIME" -le "$(( MTIME + GRACE ))" ]; then
-    _log "allow (idle since checkpoint: ledger untouched, marker age ${AGE_MIN}min irrelevant)"
-    exit 0
+    _allow "idle since checkpoint: ledger untouched, marker age ${AGE_MIN}min irrelevant"
   fi
 fi
 
 # Work happened since the checkpoint. Now the time window matters: a little work is fine,
 # but if the checkpoint is also old, its plan/memory reconciliation is out of date.
 if [ "$AGE_MIN" -le "$MAX_AGE_MIN" ]; then
-  _log "allow (work since checkpoint, but inside the window ${AGE_MIN}min <= ${MAX_AGE_MIN}min)"
-  exit 0
+  _allow "work since checkpoint, but inside the window ${AGE_MIN}min <= ${MAX_AGE_MIN}min"
 fi
 
 _log "BLOCK (work since checkpoint AND marker ${AGE_MIN}min > ${MAX_AGE_MIN}min)"

@@ -7,9 +7,10 @@
 # from v2.1.214 the harness reports "fork" instead. Wiring that omits it loses the restore
 # in every session made with /branch, /fork or --fork-session, silently and with exit 0.
 #
-# Emits the ledger after the compaction summary already exists. A pre-compaction hook
-# cannot steer the summary, it can only block compaction or run a side-effect, so the
-# ledger is written during the session and read back here. One caveat measured live: on
+# Emits the ledger after the compaction summary already exists. A pre-compaction hook can hand
+# the summary instructions, and since 1.8.1 precompact-guard.sh does [documentation, not
+# measured here: Claude Code hooks reference, read 2026-12-22], but a summary is still a
+# paraphrase, so the ledger is written during the session and read back here. One caveat measured live: on
 # a manual /compact this fires but a few minutes LATE, so it can lose the race with the
 # next message. It is best-effort; the reliable carrier is the ledger FILE on disk plus a
 # re-read line in the instruction file of the project. resume is the one path where it
@@ -44,6 +45,9 @@ RENDER="${_SELF_DIR:-.claude/hooks}/ledger_render.py"
 [ -f "$RENDER" ] || RENDER=".claude/hooks/ledger_render.py"
 
 STDIN_JSON="$(cat 2>/dev/null || true)"
+# A hand ends here, and the hook goes to the project it belongs to. See _hook_env.sh.
+_ENV_SH="$(dirname "$0")/_hook_env.sh"
+[ -f "$_ENV_SH" ] && . "$_ENV_SH"
 
 SOURCE="$(printf '%s' "$STDIN_JSON" \
   | sed -n 's/.*"source"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
@@ -80,6 +84,32 @@ case "${SOURCE:-compact}" in
   *) _log "skip (source is not compact/resume/fork)"; exit 0 ;;
 esac
 
+PAYLOAD=""
+_add() { PAYLOAD="${PAYLOAD}${1}
+"; }
+# Suppressed JSON result, same contract as the prime hook: the model gets the restore, the
+# transcript stays clean. json.dumps handles the escaping, which a restored ledger line
+# full of quotes and backslashes genuinely needs.
+_deliver() {
+  if command -v python3 >/dev/null 2>&1 \
+     && printf '%s' "$PAYLOAD" | python3 -c 'import json,sys
+print(json.dumps({"suppressOutput": True,
+                  "hookSpecificOutput": {"hookEventName": "SessionStart",
+                                         "additionalContext": sys.stdin.read()}}))' 2>/dev/null; then
+    return 0
+  fi
+  printf '%s' "$PAYLOAD"   # no python3: visible, but a visible restore beats none
+}
+
+# Under `auto` a fork, or any session without a ledger, is told which filled one lies beside
+# it. See _hook_env.sh. An untouched skeleton after compact or resume stays silent, because
+# the start of that session already named it.
+if [ ! -s "$LEDGER" ] || [ "${SOURCE:-compact}" = "fork" ]; then
+  PRED=""
+  command -v _ck_predecessor >/dev/null 2>&1 && PRED="$(_ck_predecessor "$LEDGER")"
+  [ -n "$PRED" ] && { _add "$PRED"; _deliver && _log "named the newest filled ledger beside an empty one"; exit 0; }
+fi
+
 [ -s "$LEDGER" ] || { _log "no-op (no ledger, or empty)"; exit 0; }
 
 # THE OWNER VERDICT HAS TO TRAVEL THIS PATH TOO. Reported from the field on 2026-08-19 and
@@ -103,7 +133,12 @@ if [ -n "$SESSION_ID" ] && [ -n "$OWNER" ] && [ "$OWNER" != "$SESSION_ID" ]; the
 # below. A verdict that pushes the payload past the harness cap would be paid for by cutting
 # the reasoning it is warning about.
 VERDICT=""
-if [ "$FOREIGN" -eq 1 ]; then
+RO=0; command -v _ck_readonly >/dev/null 2>&1 && _ck_readonly "$LEDGER" && RO=1
+if [ "$RO" -eq 1 ]; then
+  VERDICT="> **This ledger belongs to another session** (\`${OWNER}\`, and this session is
+> \`${SESSION_ID}\`). It is read only here: do not edit, move or re-sign it. What follows is
+> background. Its task is not yours, and its open questions are not yours to put to the user."
+elif [ "$FOREIGN" -eq 1 ]; then
   VERDICT="> **This ledger is signed by a different session** (\`${OWNER}\`, and this session
 > is \`${SESSION_ID}\`). It is restored anyway: you may have taken the work over, and losing
 > the reasoning is worse than reading somebody else's. Until you have, read \`## TASK\` below
@@ -133,21 +168,17 @@ COMPLETE=0
 # Any other failure (renderer missing, no python): degrade to a plain cut rather than
 # losing the restore entirely. This is a BYTE cut and can split a multi-byte character,
 # so iconv drops a broken tail where it exists, and the restore is never called complete.
-if { [ "$RC" -ne 0 ] && [ "$RC" -ne 4 ]; } || [ -z "${BODY// /}" ]; then
+if { [ "$RC" -ne 0 ] && [ "$RC" -ne 4 ]; } || [[ "$BODY" != *[!' ']* ]]; then
   BODY="$(head -c "$BODY_BUDGET" "$LEDGER" 2>/dev/null \
     | { iconv -c -f UTF-8 -t UTF-8 2>/dev/null || cat; })"
   COMPLETE=0
   _log "fallback (renderer unusable, raw cut)"
 fi
 
-[ -n "${BODY// /}" ] || { _log "no-op (empty body)"; exit 0; }
+# Pattern matches and not `${BODY// /}`: quadratic in bash 3.2, see _emit in the prime hook.
+[[ "$BODY" == *[!' ']* ]] || { _log "no-op (empty body)"; exit 0; }
 
 SIZE=${#BODY}
-_log "FIRED emit=${SIZE}b complete=${COMPLETE} foreign=${FOREIGN}"
-
-PAYLOAD=""
-_add() { PAYLOAD="${PAYLOAD}${1}
-"; }
 
 # THE CANARY MUST NOT BE FORGEABLE. It is a verdict this hook issues, and the project
 # instruction keys off it: no canary means read the ledger from disk. If the ledger FILE
@@ -159,7 +190,7 @@ _add() { PAYLOAD="${PAYLOAD}${1}
 # the only one that can survive.
 BODY="$(printf '%s' "$BODY" | grep -v -e 'CTX-LEDGER-RESTORED' -e 'do not see this canary' \
                                       -e 'Restore INCOMPLETE (no canary)' || true)"
-[ -n "${BODY//[[:space:]]/}" ] || { _log "no-op (body was nothing but canary lines)"; exit 0; }
+[[ "$BODY" == *[![:space:]]* ]] || { _log "no-op (body was nothing but canary lines)"; exit 0; }
 
 _add "# Session Ledger (restored after ${SOURCE:-compact})"
 _add ""
@@ -195,17 +226,10 @@ _add "an \`OPEN\` item nobody was shown: where \`AskUserQuestion\` exists it is 
 _add "recommendation first, with its reason. The channel, not the frequency: what the work"
 _add "settles, settle."
 
-[ -n "$SESSION_ID" ] && { _add ""; _add "Checkpoint marker for this session: \`.claude/.checkpoint-ready.${SESSION_ID}\`"; }
+[ -n "$SESSION_ID" ] && [ "$RO" -eq 0 ] && { _add ""; _add "Checkpoint marker for this session: \`${PWD}/.claude/.checkpoint-ready.${SESSION_ID}\`"; }
 
-# Suppressed JSON result, same contract as the prime hook: the model gets the restore, the
-# transcript stays clean. json.dumps handles the escaping, which a restored ledger line
-# full of quotes and backslashes genuinely needs.
-if command -v python3 >/dev/null 2>&1 \
-   && printf '%s' "$PAYLOAD" | python3 -c 'import json,sys
-print(json.dumps({"suppressOutput": True,
-                  "hookSpecificOutput": {"hookEventName": "SessionStart",
-                                         "additionalContext": sys.stdin.read()}}))' 2>/dev/null; then
-  exit 0
-fi
-printf '%s' "$PAYLOAD"   # no python3: visible, but a visible restore beats none
+# FIRED is a claim about delivery, so it is written after it. It used to stand before the slow
+# part of this hook, and a restore the harness cancelled at its limit read as complete in the
+# log [measured 2026-12-22].
+_deliver && _log "FIRED emit=${SIZE}b complete=${COMPLETE} foreign=${FOREIGN}"
 exit 0

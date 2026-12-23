@@ -84,6 +84,9 @@ RENDER="${_SELF_DIR:-.claude/hooks}/ledger_render.py"
 [ -f "$RENDER" ] || RENDER=".claude/hooks/ledger_render.py"
 
 STDIN_JSON="$(cat 2>/dev/null || true)"
+# A hand ends here, and the hook goes to the project it belongs to. See _hook_env.sh.
+_ENV_SH="$(dirname "$0")/_hook_env.sh"
+[ -f "$_ENV_SH" ] && . "$_ENV_SH"
 SOURCE="$(printf '%s' "$STDIN_JSON" \
   | sed -n 's/.*"source"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
 SESSION_ID="$(printf '%s' "$STDIN_JSON" \
@@ -116,7 +119,10 @@ _add() { PAYLOAD="${PAYLOAD}${1}
 # hand-rolled sed: a quote or a backslash in a restored ledger line would otherwise emit
 # broken JSON, and a hook that emits broken JSON delivers nothing at all.
 _emit() {
-  [ -n "${PAYLOAD//[[:space:]]/}" ] || return 0
+  # A pattern and not `${PAYLOAD//[[:space:]]/}`: that substitution is quadratic in the bash
+  # 3.2 macOS ships, and a full ledger took this hook past the 10 s the harness gives it, so
+  # the restore was cancelled [measured 2026-12-22: 25 s at 5700 characters, de_DE.UTF-8].
+  [[ "$PAYLOAD" == *[![:space:]]* ]] || return 0
   if command -v python3 >/dev/null 2>&1; then
     printf '%s' "$PAYLOAD" | python3 -c 'import json,sys
 print(json.dumps({"suppressOutput": True,
@@ -159,6 +165,10 @@ case "$MARKER_TTL_DAYS" in
   *) find .claude -maxdepth 1 -name '.checkpoint-ready.*' \
        ${SESSION_ID:+! -name ".checkpoint-ready.$SESSION_ID"} \
        -mtime "+$MARKER_TTL_DAYS" -delete 2>/dev/null || true
+     # The trigger's record is per session since 1.8.1, so it multiplies the same way.
+     find .claude -maxdepth 1 -name '.checkpoint-trigger-state.*' \
+       ${SESSION_ID:+! -name ".checkpoint-trigger-state.$SESSION_ID"} \
+       -mtime "+$MARKER_TTL_DAYS" -delete 2>/dev/null || true
      # The shared marker goes the same way, and only then does the authorship rule actually
      # arrive: while it exists the guardrail falls back to it, which is what keeps sessions
      # already in flight working. EMPTY ONLY. A non-empty one carries the
@@ -170,6 +180,7 @@ esac
 
 KEPT=0
 FOREIGN=0        # kept ledger was written by a different session
+RO=0             # that session's ledger is read only for this one, see _hook_env.sh
 UNSIGNED=0       # kept ledger carries no _session: stamp, so nobody can be named as owner
 RECENT_MIN=""    # how recently that other session touched it
 # PORTABLE mtime, and the reason it needs its own function. `stat -f %m` is BSD/macOS
@@ -218,6 +229,8 @@ if [ -s "$LEDGER" ]; then
     fi
   fi
   _log "keep+restore (foreign=${FOREIGN} unsigned=${UNSIGNED})"
+  # Somebody else's, and SESSION_LEDGER_FOREIGN=readonly: background, and nothing to be done.
+  command -v _ck_readonly >/dev/null 2>&1 && _ck_readonly "$LEDGER" && RO=1
 else
   _log "FIRED (prime, no ledger yet)"
 fi
@@ -249,6 +262,14 @@ fi
 # Built from _add lines rather than a heredoc: a heredoc inside a command substitution
 # inside double quotes does not parse under bash 3.2, which is still the default shell on
 # macOS, and the failure mode is a syntax error that takes the whole hook with it.
+if [ "$RO" -eq 1 ]; then
+_add "# Session ledger of another session, read only"
+_add ""
+_add "\`$LEDGER\` belongs to another session (\`$OWNER\`, and this session is \`$SESSION_ID\`)."
+_add "It is read only here: do not edit, move or re-sign it. It is restored below as background."
+_add "Its task is not yours, and its open questions are not yours to put to the user. This session"
+_add "keeps no ledger, so say in your reply what has to last. Do not mention this block."
+else
 _add "# Session ledger active"
 _add ""
 _add "\`$LEDGER\` carries this session's reasoning across compaction: a summary keeps what"
@@ -261,6 +282,7 @@ _add "carries it and the harness writes that file."
 _add "Resolve in place, stay under ~150 lines, no secrets, no re-derivable status. Anything"
 _add "older than this task lives in the file \`PLAN\` names: read it before saying you have none."
 _add "Silent housekeeping: never report it or mention this block. Detail: the \`session-ledger\` skill."
+fi
 # THE ONE CARRIER THAT NEEDS NO INSTALL STEP. The rule also lives in CLAUDE.example.md, which
 # somebody has to append by hand, and in the brief and checkpoint commands. A normal turn has
 # neither, and the project where it mattered most had a CLAUDE.md with no mention of it at
@@ -278,7 +300,12 @@ _add "item nobody saw. The channel, not the frequency: what the work settles, se
 # id was; six stray markers later, four of them inside five minutes, that is not a detail.
 # So the path is stated outright, here and in the re-inject hook, which between them cover
 # every way a session can begin.
-[ -n "$SESSION_ID" ] && { _add ""; _add "Checkpoint marker for this session: \`.claude/.checkpoint-ready.${SESSION_ID}\`"; }
+[ -n "$SESSION_ID" ] && [ "$RO" -eq 0 ] && { _add ""; _add "Checkpoint marker for this session: \`${PWD}/.claude/.checkpoint-ready.${SESSION_ID}\`"; }
+
+# Under `auto` a fresh session is told which filled ledger lies beside its own. See _hook_env.sh.
+PRED=""
+command -v _ck_predecessor >/dev/null 2>&1 && PRED="$(_ck_predecessor "$LEDGER")"
+[ -n "$PRED" ] && { _add ""; _add "$PRED"; _log "named the newest filled ledger beside an empty one"; }
 
 # 1b. Integrity, and the one place it can live. This is folded into the hook every install
 # already wires, deliberately, instead of shipping a hook of its own: a separate hook would
@@ -313,7 +340,7 @@ if [ "${SESSION_LEDGER_KIT_INTEGRITY:-on}" != "off" ] && command -v python3 >/de
       # said so, two sessions comparing notes on a field run both got the tally wrong: silence
       # that means "passed" and silence that means "could not apply here" look identical in a
       # log, and the difference is the whole value of the run.
-      "$PWD/.claude/hooks"|".claude/hooks"|"")
+      "$PWD/.claude/hooks"|"${_CK_CONF:-}.claude/hooks"|"")
         _log "shadow check not applicable (this hook is the project copy, no second reference)" ;;
       *)
         SHADOW="$(python3 "$INTEGRITY_PY" "$KIT_ROOT" --shadow . 2>/dev/null)"
@@ -339,7 +366,7 @@ fi
 # are on.
 if [ "${SESSION_LEDGER_SETTINGS_CHECK:-on}" != "off" ] && command -v python3 >/dev/null 2>&1; then
   _BADJSON=""
-  for _f in ".claude/settings.json" ".claude/settings.local.json" \
+  for _f in "${_CK_CONF:-}.claude/settings.json" "${_CK_CONF:-}.claude/settings.local.json" \
             "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"; do
     [ -f "$_f" ] || continue
     _valid_json "$_f" || _BADJSON="$_BADJSON \`$_f\`"
@@ -379,11 +406,11 @@ fi
 # and a false alarm there would fire for most users and teach them to ignore the report.
 if [ "${SESSION_LEDGER_DOUBLE_WIRE_CHECK:-on}" != "off" ] && [ ! -f ".claude-plugin/plugin.json" ]; then
   case "${_SELF_DIR:-}" in
-    "$PWD/.claude/hooks"|".claude/hooks"|"")   # one wiring, and it is this one
+    "$PWD/.claude/hooks"|"${_CK_CONF:-}.claude/hooks"|"")   # one wiring, and it is this one
       _log "double-wiring check not applicable (this hook is the project copy)" ;;
     *)
       _DOUBLE=""; _DCOUNT=0
-      for _f in ".claude/settings.json" ".claude/settings.local.json" \
+      for _f in "${_CK_CONF:-}.claude/settings.json" "${_CK_CONF:-}.claude/settings.local.json" \
                 "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"; do
         [ -f "$_f" ] || continue
         # A FILE THE HARNESS THREW AWAY IS NOT A WIRING. This grep reads the file as text, so
@@ -450,10 +477,11 @@ if [ "$KEPT" -eq 1 ]; then
     COMPLETE=0
     _log "fallback (renderer unusable, raw cut)"
   fi
-  if [ "$RC" -ne 3 ] && [ -n "${CONTENT// /}" ]; then
+  if [ "$RC" -ne 3 ] && [[ "$CONTENT" == *[!' ']* ]]; then
     _add ""
     _add "---"
-    _add "## Ledger restored (session continues the prior task)"
+    if [ "$RO" -eq 1 ]; then _add "## Ledger of the other session (background)"
+    else _add "## Ledger restored (session continues the prior task)"; fi
     _add ""
     _add "$CONTENT"
     # THE CANARY IS A VERDICT, NOT A DECORATION. The project instruction file says: if
@@ -478,15 +506,17 @@ if [ "$KEPT" -eq 1 ]; then
     # out of that path. Clamped to what stands in the way of NEXT, because the whole
     # section would turn every start into a queue of questions, and that is a change to
     # how often the model stops, which this rule deliberately does not make.
+    if [ "$RO" -eq 0 ]; then
     _add ""
     _add "**Blocked on the user:** an \`OPEN\` item above that stands in the way of \`NEXT\` and"
     _add "that only the user can settle goes to them through \`AskUserQuestion\` in your first"
     _add "reply, one call for all of them, your recommendation as the first option with its"
     _add "reason in that option's description. Only what blocks \`NEXT\`, not the whole section."
+    fi
 
     # The one thing this hook cannot decide: is this ledger mine, or does it belong to
     # another conversation in the same directory? Say so, and hand over the exact escape.
-    if [ "$FOREIGN" -eq 1 ]; then
+    if [ "$FOREIGN" -eq 1 ] && [ "$RO" -eq 0 ]; then
       _add ""
       RECENT_NOTE=""
       [ -n "$RECENT_MIN" ] && RECENT_NOTE=", last touched ${RECENT_MIN} minute(s) ago"
