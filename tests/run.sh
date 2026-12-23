@@ -247,7 +247,7 @@ echo "hooks: the lint cannot become an unbreakable block"
 # anything: what is asserted is that an unwritable state produces NO warning at all,
 # rather than one on every single turn.
 LAB2="$TMP/lab2"; mkdir -p "$LAB2/.claude/hooks/" "$LAB2/.claude/.ledger-lint-state"
-cp "$KIT/hooks/ledger-lint.sh" "$LAB2/.claude/hooks/"
+cp "$KIT/hooks/ledger-lint.sh" "$KIT/hooks/_hook_env.sh" "$KIT/hooks/transcript_tail.py" "$LAB2/.claude/hooks/"
 python3 -c "
 import sys
 open(sys.argv[1],'w').write('# L\n\n## TASK\nx\n\n## BLOAT\n'+'y'*9000+'\n')" \
@@ -270,7 +270,7 @@ echo "hooks: the lint counts characters, not bytes"
 # so a German ledger tripped a 5000 limit at roughly 4200 real characters and the hook
 # did not measure the same unit as the renderer it is pinned to.
 LAB3="$TMP/lab3"; mkdir -p "$LAB3/.claude/hooks"
-cp "$KIT/hooks/ledger-lint.sh" "$LAB3/.claude/hooks/"
+cp "$KIT/hooks/ledger-lint.sh" "$KIT/hooks/_hook_env.sh" "$KIT/hooks/transcript_tail.py" "$LAB3/.claude/hooks/"
 python3 -c "
 import sys
 open(sys.argv[1],'w',encoding='utf-8').write('# L\n\n## TASK\n'+'ÄÖÜäöüß'*400+'\n')" \
@@ -378,7 +378,7 @@ echo "hooks: the size warning has a tolerance band, so nobody plays character go
 # carried exactly the same content. A limit that makes the model optimise the counter
 # instead of the content is set wrong, so the warning now needs a real overrun.
 LAB6="$TMP/lab6"; mkdir -p "$LAB6/.claude/hooks"
-cp "$KIT/hooks/ledger-lint.sh" "$LAB6/.claude/hooks/"
+cp "$KIT/hooks/ledger-lint.sh" "$KIT/hooks/_hook_env.sh" "$KIT/hooks/transcript_tail.py" "$LAB6/.claude/hooks/"
 _ledger_of() {
   python3 -c "
 import sys
@@ -606,7 +606,7 @@ echo "lint: a ledger belonging to another session is not silently trimmed"
 # (`_session: <uuid> (Manager, Desktop)_`) otherwise compares 55 characters against 36 and
 # declares the rightful owner foreign, which is the same silent-failure trap again.
 LAB_OW="$TMP/labowner"; rm -rf "$LAB_OW"; mkdir -p "$LAB_OW/.claude/hooks"
-cp "$KIT/hooks/ledger-lint.sh" "$LAB_OW/.claude/hooks/"
+cp "$KIT/hooks/ledger-lint.sh" "$KIT/hooks/_hook_env.sh" "$KIT/hooks/transcript_tail.py" "$LAB_OW/.claude/hooks/"
 python3 -c "
 import sys
 open(sys.argv[1],'w',encoding='utf-8').write(
@@ -651,7 +651,7 @@ echo "hooks: the checkpoint fires itself before the guardrail has to block"
 # hook can, because there the model still has a turn. Measured here: silent until real work
 # piled up, one nudge, then silent again until the next stretch.
 LAB9="$TMP/lab9"; mkdir -p "$LAB9/.claude/hooks"
-cp "$KIT/hooks/ledger-lint.sh" "$LAB9/.claude/hooks/"
+cp "$KIT/hooks/ledger-lint.sh" "$KIT/hooks/_hook_env.sh" "$KIT/hooks/transcript_tail.py" "$LAB9/.claude/hooks/"
 printf '# L\n\n## TASK\nsmall and healthy\n' > "$LAB9/.claude/session-ledger.md"
 TRANSCRIPT="$LAB9/transcript.jsonl"
 python3 -c "import sys;open(sys.argv[1],'w').write('x'*10000)" "$TRANSCRIPT"
@@ -711,7 +711,7 @@ echo "hooks: the checkpoint also fires on how full the window is, not only on gr
 # not a derivation, and why the nudge has to name its base: 320062 tokens is 160 percent of
 # 200000 and 32 percent of 1000000, so the denominator decides the verdict completely.
 LAB_PCT="$TMP/lab-pct"; rm -rf "$LAB_PCT"; mkdir -p "$LAB_PCT/.claude/hooks"
-cp "$KIT/hooks/ledger-lint.sh" "$LAB_PCT/.claude/hooks/"
+cp "$KIT/hooks/ledger-lint.sh" "$KIT/hooks/_hook_env.sh" "$KIT/hooks/transcript_tail.py" "$LAB_PCT/.claude/hooks/"
 printf '# L\n\n## TASK\nsmall and healthy\n' > "$LAB_PCT/.claude/session-ledger.md"
 PCT_TR="$LAB_PCT/transcript.jsonl"
 PCT_STATE="$LAB_PCT/.claude/.checkpoint-trigger-state"
@@ -827,7 +827,7 @@ PCT_AFTER="$(_pct_fired)"
 # return before the other one was ever looked at.
 LAB_CYC="$TMP/lab-cycle"; rm -rf "$LAB_CYC"
 _cyc_lab() {   # $1 = name, a fresh project
-  CYC="$LAB_CYC/$1"; mkdir -p "$CYC/.claude/hooks"; cp "$KIT/hooks/ledger-lint.sh" "$CYC/.claude/hooks/"
+  CYC="$LAB_CYC/$1"; mkdir -p "$CYC/.claude/hooks"; cp "$KIT/hooks/ledger-lint.sh" "$KIT/hooks/_hook_env.sh" "$KIT/hooks/transcript_tail.py" "$CYC/.claude/hooks/"
   CYC_T=0
 }
 _cyc_at() {    # $1 = session, $2 = level, $3.. = extra env; prints yes or no
@@ -972,7 +972,7 @@ case "$(_pct_fired)" in no) ;; *) OLD_PROBLEMS="$OLD_PROBLEMS,an-old-state-file-
 # axis that still works keeps working. The fake python3 EXISTS and fails, which is the harder
 # case: a presence check on PATH waves it through and every extraction then returns nothing.
 LAB_NOPY="$TMP/lab-pct-nopy"; rm -rf "$LAB_NOPY"; mkdir -p "$LAB_NOPY/.claude/hooks" "$LAB_NOPY/fakebin"
-cp "$KIT/hooks/ledger-lint.sh" "$LAB_NOPY/.claude/hooks/"
+cp "$KIT/hooks/ledger-lint.sh" "$KIT/hooks/_hook_env.sh" "$KIT/hooks/transcript_tail.py" "$LAB_NOPY/.claude/hooks/"
 printf '#!/bin/sh\nexit 127\n' > "$LAB_NOPY/fakebin/python3"; chmod +x "$LAB_NOPY/fakebin/python3"
 NOPY_TR="$LAB_NOPY/transcript.jsonl"
 cp "$PCT_TR" "$NOPY_TR"    # 122000 tokens, and a 1 percent threshold below: it would fire
@@ -1007,7 +1007,7 @@ grep -q "context axis skipped" "$LAB_NOPY/.claude/log/session-ledger-hook.log" 2
 # doubled it.
 LAB_NW="$TMP/lab-nowrite"; rm -rf "$LAB_NW"
 mkdir -p "$LAB_NW/.claude/hooks" "$LAB_NW/.claude/.checkpoint-trigger-state"
-cp "$KIT/hooks/ledger-lint.sh" "$LAB_NW/.claude/hooks/"
+cp "$KIT/hooks/ledger-lint.sh" "$KIT/hooks/_hook_env.sh" "$KIT/hooks/transcript_tail.py" "$LAB_NW/.claude/hooks/"
 printf '# L\n\n## TASK\nsmall and healthy\n' > "$LAB_NW/.claude/session-ledger.md"
 cp "$PCT_TR" "$LAB_NW/transcript.jsonl"   # 122000 tokens: past the threshold, so it wants to fire
 NW_ERR="$LAB_NW/stderr"
@@ -1191,6 +1191,170 @@ PY
   || bad "a compaction the hook never hears of" "$ST_WIRE"
 
 # ---------------------------------------------------------------------------
+echo "hooks: where the checkpoint asks for itself, an automatic compaction waits for it"
+# Asked for at one level and compacted at another, a session either lost work to a summary nobody
+# prepared or carried a finished checkpoint on for tens of thousands of tokens. Claude Code skips
+# an automatic compaction a hook refuses, so the marker decides, and there is no second threshold.
+GT="$TMP/lab-gate"; rm -rf "$GT"; mkdir -p "$GT/.claude"
+printf '# Session Ledger\n_session: s1_\n\n## NEXT\nNEXT-STEP\n' > "$GT/.claude/session-ledger.md"
+_gt_level() { printf '{"type":"assistant","message":{"usage":{"input_tokens":%s},"content":[]}}\n' "$1" > "$GT/t.jsonl"; }
+_gt_at() {   # $1 = tokens, the rest = env: wait, through, or loud
+  _gt_level "$1"; shift
+  GT_OUT="$(cd "$GT" && printf '{"session_id":"s1","trigger":"auto","transcript_path":"%s"}' "$GT/${GT_FILE:-t.jsonl}" \
+    | env SESSION_LEDGER_CHECKPOINT_TRIGGER=on SESSION_LEDGER_CHECKPOINT_TRIGGER_TOKENS=550000 "$@" \
+      bash "$KIT/hooks/precompact-guard.sh" 2>&1)"
+  case "$?:${#GT_OUT}" in 2:0) echo wait ;; 0:*) echo through ;; *) echo loud ;; esac
+}
+GT_PROBLEMS=""
+_gt_want() { [ "$2" = "$3" ] || GT_PROBLEMS="$GT_PROBLEMS,$1:$3"; }   # label, wanted, got
+_gt_want no-checkpoint-yet        wait    "$(_gt_at 560000)"
+: > "$GT/.claude/.checkpoint-ready.s2"
+_gt_want somebody-elses-marker    wait    "$(_gt_at 560000)"
+: > "$GT/.claude/.checkpoint-ready.s1"
+_gt_want right-after-the-marker   through "$(_gt_at 560000)"
+mv "$GT/.claude/session-ledger.md" "$GT/full.md"
+: > "$GT/.claude/session-ledger.md"
+_gt_want a-marker-over-no-byte     wait   "$(_gt_at 560000)"
+printf '# Session Ledger\n_session: s1_\n\n## TASK\n\n## NEXT\n' > "$GT/.claude/session-ledger.md"
+_gt_want a-marker-over-an-empty-one wait  "$(_gt_at 560000)"
+mv "$GT/full.md" "$GT/.claude/session-ledger.md"
+touch -t 202601010000 "$GT/.claude/.checkpoint-ready.s1"
+_gt_want the-marker-of-last-time  wait    "$(_gt_at 560000)"
+_gt_want room-for-a-late-one      wait    "$(_gt_at 732000)"
+_gt_want the-safety-net           through "$(_gt_at 734000)"
+_gt_want no-reading               through "$(GT_FILE=missing.jsonl _gt_at 560000)"
+_gt_want the-switch-is-off        through "$(_gt_at 560000 SESSION_LEDGER_CHECKPOINT_TRIGGER=off)"
+_gt_want a-smaller-window          through "$(_gt_at 168000)"
+_gt_want default-on-a-200k-window through "$(_gt_at 167000 SESSION_LEDGER_CHECKPOINT_TRIGGER_TOKENS=)"
+_gt_level 560000; { cat "$GT/t.jsonl"; printf '{"type":"assistant","isApiErrorMessage":true,"message":{"usage":{"input_tokens":0},"content":[{"type":"text","text":"Prompt is too long"}]}}\n'; } > "$GT/full.jsonl"
+_gt_want after-the-hard-limit      through "$(GT_FILE=full.jsonl _gt_at 560000)"
+sed -i.bak 's/_session: s1_/_session: s9_/' "$GT/.claude/session-ledger.md"
+_gt_want a-foreign-ledger         through "$(_gt_at 560000 SESSION_LEDGER_FOREIGN=readonly)"
+mv "$GT/.claude/session-ledger.md.bak" "$GT/.claude/session-ledger.md"
+[ -z "$GT_PROBLEMS" ] && ok "it waits for this session's fresh marker, silently, and never past the safety net" \
+  || bad "an automatic compaction does not wait, or waits for good" "${GT_PROBLEMS#,}"
+
+# WHATEVER BREAKS IN THERE LETS THE COMPACTION THROUGH. The draft of this gate ran in the hook
+# itself, and an arithmetic error in it dropped an automatic compaction into the rules for a typed
+# one, which refuse without any upper limit. Every case below starts where the gate would wait.
+GT_PROBLEMS=""
+rm -f "$GT/.claude/.checkpoint-ready.s1"
+_gt_want it-would-wait-here        wait    "$(_gt_at 560000)"
+_gt_want nobody-asks-for-one       through "$(_gt_at 560000 SESSION_LEDGER_LINT=off)"
+_gt_want a-number-it-cannot-read   through "$(_gt_at 560000 SESSION_LEDGER_CHECKPOINT_TRIGGER_TOKENS=0890000)"
+_gt_want beyond-a-declared-window  through "$(_gt_at 170000 SESSION_LEDGER_CHECKPOINT_TRIGGER_TOKENS=167000 SESSION_LEDGER_CONTEXT_TOKENS=200000)"
+_gt_want below-the-declared-window wait    "$(_gt_at 560000 SESSION_LEDGER_CONTEXT_TOKENS=1000000)"
+_gt_want beyond-the-default-window through "$(_gt_at 170000 SESSION_LEDGER_CHECKPOINT_TRIGGER_TOKENS= SESSION_LEDGER_CHECKPOINT_TRIGGER_PCT=80)"
+for GT_S in "Context limit reached" "input length and \`max_tokens\` exceed context limit: 1 + 2 > 3"; do
+  _gt_level 560000; { cat "$GT/t.jsonl"; printf '{"type":"assistant","isApiErrorMessage":true,"message":{"usage":{"input_tokens":0},"content":[{"type":"text","text":"%s"}]}}\n' "$GT_S"; } > "$GT/full.jsonl"
+  _gt_want a-full-window           through "$(GT_FILE=full.jsonl _gt_at 560000)"
+done
+_gt_level 560000; { cat "$GT/t.jsonl"; printf '{"type":"assistant","isApiErrorMessage":true,"message":{"usage":{"input_tokens":0},"content":[{"type":"text","text":"Overloaded"}]}}\n'; } > "$GT/full.jsonl"
+_gt_want an-error-that-passes      wait    "$(GT_FILE=full.jsonl _gt_at 560000)"
+echo nothing-to-preserve > "$GT/.claude/.checkpoint-ready"
+_gt_want nothing-to-preserve       through "$(_gt_at 560000)"
+rm -f "$GT/.claude/.checkpoint-ready"; : > "$GT/.claude/.checkpoint-ready.s1"
+mv "$GT/.claude/session-ledger.md" "$GT/full.md"
+_gt_want the-ledger-is-gone        through "$(_gt_at 560000)"
+mv "$GT/full.md" "$GT/.claude/session-ledger.md"; rm -f "$GT/.claude/.checkpoint-ready.s1"
+chmod 555 "$GT/.claude"
+_gt_want no-place-for-a-marker     through "$(_gt_at 560000)"
+chmod 755 "$GT/.claude"
+GT_ALONE="$TMP/lab-gate-alone"; mkdir -p "$GT_ALONE/.claude"; cp "$KIT/hooks/precompact-guard.sh" "$KIT/hooks/ledger-lint.sh" "$GT_ALONE/"
+for GT_S in precompact-guard ledger-lint; do
+  _gt_level 560000
+  GT_OUT="$(cd "$GT_ALONE" && printf '{"session_id":"s1","trigger":"auto","transcript_path":"%s"}' "$GT/t.jsonl" \
+    | env SESSION_LEDGER_CHECKPOINT_TRIGGER=on SESSION_LEDGER_CHECKPOINT_TRIGGER_KB=off SESSION_LEDGER_CHECKPOINT_TRIGGER_TOKENS=550000 bash "$GT_ALONE/$GT_S.sh" 2>&1)"
+  _gt_want "$GT_S-without-its-helpers" "0:" "$?:$GT_OUT"
+done
+[ -z "$GT_PROBLEMS" ] && ok "whatever breaks in the gate lets the compaction through" \
+  || bad "an accident locks a session out of its own window" "${GT_PROBLEMS#,}"
+
+# THE REQUEST WAITS TOO, for an agent that still has something to hand in, and not for a shell.
+_gt_stop() {   # $1 = tokens, $2 = type of the task that is running, $3 = how the answer ends
+  rm -f "$GT/.claude/.checkpoint-trigger-state.s1"; _gt_level "$1"
+  case "$(cd "$GT" && printf '{"session_id":"s1","transcript_path":"%s","last_assistant_message":"%s","background_tasks":[{"id":"1","type":"%s","status":"running"}]}' \
+      "$GT/t.jsonl" "${3:-Done.}" "$2" | env SESSION_LEDGER_CHECKPOINT_TRIGGER=on SESSION_LEDGER_CHECKPOINT_TRIGGER_TOKENS=550000 \
+      SESSION_LEDGER_CHECKPOINT_TRIGGER_KB=off bash "$KIT/hooks/ledger-lint.sh" 2>/dev/null)" in
+    *"/.checkpoint-ready.s1'"*) echo asks ;; '') echo silent ;; *) echo without-a-path ;; esac
+}
+GT_PROBLEMS=""
+_gt_want an-agent-at-work          silent "$(_gt_stop 560000 subagent)"
+_gt_want a-shell                   asks   "$(_gt_stop 560000 shell)"
+_gt_want an-agent-that-never-ends  asks   "$(_gt_stop 620000 workflow)"
+_gt_want an-open-question          silent "$(_gt_stop 560000 shell 'Shall I take **A or B?**')"
+_gt_want a-question-nobody-answers asks   "$(_gt_stop 620000 shell 'Shall I take A or B?')"
+_gt_want plan-mode                 silent "$(_gt_stop 560000 shell 'Done.","permission_mode":"plan')"
+[ -z "$GT_PROBLEMS" ] && ok "the request waits for an agent and for an answer, not for a shell, and names the marker" \
+  || bad "the request comes at the wrong moment" "${GT_PROBLEMS#,}"
+
+# AND THEN SOMEBODY HAS TO SAY WHAT COMES NEXT, because nobody typed anything.
+_gt_wake() { (cd "$GT" && printf '{"session_id":"s1","source":"%s"}' "$1" \
+  | env SESSION_LEDGER_CHECKPOINT_TRIGGER="$2" bash "$KIT/hooks/session-start-reinject.sh" 2>/dev/null) \
+  | python3 -c 'import json, sys; print(" ".join(json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"].split()))' 2>/dev/null; }
+GT_PROBLEMS=""
+GT_W="$(_gt_wake compact on)"
+for GT_S in "NEXT-STEP" "just compacted" "comes first and replaces all of this" "Think before you act" "at most three short lines" \
+  "only into its \`##\` sections" "Leave the marker alone, it belongs to the next checkpoint"; do
+  case "$GT_W" in *"$GT_S"*) ;; *) GT_PROBLEMS="$GT_PROBLEMS,lacks:$(printf '%s' "$GT_S" | tr ' ' '-')" ;; esac
+done
+# The last line of the block names the marker, and a session that had just been woken wrote it again
+# unasked, and copied the canary into the file [seen 2026-12-23, app 2.1.354]. The two sentences
+# against it are paid for elsewhere in the text: 1228 characters is what it had before them.
+GT_S="${GT_W#*This window was}"; GT_S="${GT_S%%open no dialog*}"
+[ "${#GT_S}" -gt 500 ] && [ "${#GT_S}" -le 1228 ] || GT_PROBLEMS="$GT_PROBLEMS,the-text-grew-to:${#GT_S}"
+case "$GT_W" in *AskUserQuestion*) GT_PROBLEMS="$GT_PROBLEMS,sends-it-into-a-dialog-nobody-answers" ;; esac
+case "$(_gt_wake compact off)" in *"just compacted"*) GT_PROBLEMS="$GT_PROBLEMS,wakes-where-the-switch-is-off" ;; esac
+printf '1\n1\nx\n560000\n' > "$GT/.claude/.checkpoint-trigger-state.s1"
+case "$(_gt_wake resume on)" in *"just compacted"*) GT_PROBLEMS="$GT_PROBLEMS,wakes-a-resumed-session" ;; esac
+[ -e "$GT/.claude/.checkpoint-trigger-state.s1" ] && GT_PROBLEMS="$GT_PROBLEMS,a-crash-during-the-pass-is-never-asked-again"
+[ -z "$GT_PROBLEMS" ] && ok "after it the session is told to think and go on, without a dialog; a resumed one is asked anew" \
+  || bad "nobody wakes the session" "${GT_PROBLEMS#,}"
+
+# ONE MARKER RELEASES ONE COMPACTION. It outlived the one it was written for, and two more went
+# through in the middle of new work because it was still younger than ten minutes [measured
+# 2026-12-23 in the app, 2.1.354].
+_gt_typed() { (cd "$GT" && printf '{"session_id":"s1","trigger":"manual"}' \
+  | env SESSION_LEDGER_CHECKPOINT_TRIGGER="$1" bash "$KIT/hooks/precompact-guard.sh" >/dev/null 2>&1); [ $? -eq 0 ] && echo through || echo wait; }
+_gt_marks() { (cd "$GT/.claude" && ls -d .checkpoint-ready* 2>/dev/null | tr '\n' ' '); }
+GT_PROBLEMS=""
+rm -f "$GT/.claude/.checkpoint-ready"*; : > "$GT/.claude/.checkpoint-ready.s1"
+_gt_want the-one-it-was-written-for through "$(_gt_at 560000)"
+_gt_wake resume on >/dev/null
+_gt_want a-resume-uses-nothing-up  through "$(_gt_at 560000)"
+_gt_wake compact off >/dev/null
+_gt_want typed-with-the-switch-off through "$(_gt_typed off)"
+: > "$GT/.claude/.checkpoint-ready.s2"
+_gt_wake compact on >/dev/null
+_gt_want the-one-after-it          wait    "$(_gt_at 560000)"
+_gt_want only-its-own-is-used-up   ".checkpoint-ready.s2 " "$(_gt_marks)"
+: > "$GT/.claude/.checkpoint-ready.s1"
+_gt_want after-the-next-checkpoint through "$(_gt_at 560000)"
+echo nothing-to-preserve > "$GT/.claude/.checkpoint-ready.s1"
+_gt_wake compact on >/dev/null
+_gt_want an-opt-out-is-no-checkpoint through "$(_gt_at 560000)"
+rm -f "$GT/.claude/.checkpoint-ready"*
+[ -z "$GT_PROBLEMS" ] && ok "a marker lets one compaction through, and the next one waits for the next checkpoint" \
+  || bad "a marker outlives the compaction it was written for" "${GT_PROBLEMS#,}"
+
+# THE WAKE-UP COMES ON TOP OF A FULL RESTORE, and the harness cuts what a hook says at 10000
+# characters. What would be cut is the end, which is the wake-up itself.
+python3 - "$GT/.claude/session-ledger.md" <<'PY'
+import sys
+body = "".join("\n## %s\n%s" % (name, "- a line of an ordinary ledger, with an umlaut: \u00fc\n" * 17)
+               for name in ("TASK", "PLAN", "DECIDED", "VERIFIED", "DROPPED", "OPEN", "NEXT"))
+open(sys.argv[1], "w", encoding="utf-8").write("# Session Ledger\n_session: s1_\n" + body)
+PY
+GT_W="$(cd "$GT" && printf '{"session_id":"s1","source":"compact"}' | env SESSION_LEDGER_CHECKPOINT_TRIGGER=on \
+  bash "$KIT/hooks/session-start-reinject.sh" 2>/dev/null | python3 -c 'import json, sys
+text = json.load(sys.stdin)["hookSpecificOutput"]["additionalContext"]
+print(len(text), "just compacted" in text and "open no dialog" in text, text.count("ordinary ledger"))' 2>/dev/null)"
+case "$GT_W" in
+  [6-9][0-9][0-9][0-9]" True "*) ok "a full ledger and the wake-up fit into what the harness hands over (${GT_W%% *} characters)" ;;
+  *) bad "the wake-up falls off the end of a full restore" "characters, wake-up whole, lines: ${GT_W:-nothing}" ;;
+esac
+
+# ---------------------------------------------------------------------------
 echo "checkpoint: it does not wait for a user who is not there"
 # The marker used to come after the question to the user, so an unanswered question left the
 # pass without a marker: measured in one project, 22 of 73 checkpoints asked first and the
@@ -1239,7 +1403,7 @@ _aw_run() { (cd "$LAB_AW" && printf '{"session_id":"s1","transcript_path":"%s"}'
 d = json.load(sys.stdin); print(" ".join((d.get("reason") or d["hookSpecificOutput"]["additionalContext"]).split()))' 2>/dev/null; }
 AW_PROBLEMS=""
 AW_NUDGE="$(_aw_run ledger-lint.sh)"
-for AW_W in "checkpoint" "not from the user" "ask nothing" "OPEN" "at most one line"; do
+for AW_W in "checkpoint" "not from the user" "ask nothing" "OPEN" "No text to the user" "leave the marker alone"; do
   case "$AW_NUDGE" in *"$AW_W"*) ;; *) AW_PROBLEMS="$AW_PROBLEMS,the-request-lacks:$(printf '%s' "$AW_W" | tr ' ' '-')" ;; esac
 done
 case "$AW_NUDGE" in *"/compact is due"*) AW_PROBLEMS="$AW_PROBLEMS,the-request-sends-the-user-to-compact" ;; esac
@@ -1248,7 +1412,7 @@ case "$AW_NUDGE" in *"/compact is due"*) AW_PROBLEMS="$AW_PROBLEMS,the-request-s
 AW_ASK="$(_aw_run ask-guard.sh)"
 case "$AW_ASK" in *AskUserQuestion*) ;; *) AW_PROBLEMS="$AW_PROBLEMS,the-ask-guard-no-longer-asks" ;; esac
 case "$AW_ASK" in *"checkpoint"*"marker"*"first"*) ;; *) AW_PROBLEMS="$AW_PROBLEMS,the-ask-guard-puts-the-question-before-the-marker" ;; esac
-[ -z "$AW_PROBLEMS" ] && ok "a request from the hook says so, asks nobody, and reports in one line" \
+[ -z "$AW_PROBLEMS" ] && ok "a request from the hook says so, asks nobody, and reports nothing" \
   || bad "the hook asks for a pass that waits for a user" "${AW_PROBLEMS#,}"
 
 # ---------------------------------------------------------------------------
@@ -1484,12 +1648,21 @@ def moved(name, own, there=None):
     put(main + "/.claude/.checkpoint-ready.s1", "")
     if there: put(wt + "/.claude/session-ledger.md", ledger("s1", there))
     before = snapshot(main)
-    said = drive("SessionStart", "compact", "session-start-reinject.sh", home, wt, wt, main, wt).stdout
+    # As a resume: a compaction where the checkpoint asks for itself uses the marker up, see below.
+    said = drive("SessionStart", "resume", "session-start-reinject.sh", home, wt, wt, main, wt).stdout
     if snapshot(main) != before: problems.append("moved-%s:touched-the-ledger-it-left" % name)
     return said, os.path.exists(wt + "/.claude/.checkpoint-ready.s1")
 said, marker = moved("own", "s1")
 if "BEFORE-THE-MOVE" not in said: problems.append("moved:the-reasoning-stayed-behind")
 if not marker: problems.append("moved:the-marker-stayed-behind")
+# Used up means at both places, or the next hook brings it along from the checkout once more.
+home, main, wt = repo("moved-used-up")
+put(main + "/.claude/session-ledger.md", ledger("s1", "x")); put(main + "/.claude/.checkpoint-ready.s1", "")
+drive("SessionStart", "compact", "session-start-reinject.sh", home, wt, wt, main, wt,
+      env={"SESSION_LEDGER_CHECKPOINT_TRIGGER": "on"})
+drive("SessionStart", "resume", "session-start-reinject.sh", home, wt, wt, main, wt)
+if os.path.exists(wt + "/.claude/.checkpoint-ready.s1"): problems.append("moved:a-used-marker-came-back")
+if open(main + "/.claude/session-ledger.md").read() != ledger("s1", "x"): problems.append("moved-used-up:touched-the-ledger-it-left")
 if "BEFORE-THE-MOVE" in moved("foreign", "other")[0]: problems.append("moved:took-a-foreign-ledger-along")
 if "WRITTEN-THERE" not in moved("twice", "s1", "WRITTEN-THERE")[0]: problems.append("moved:overwrote-the-ledger-there")
 
@@ -2043,6 +2216,7 @@ builtin = {"compact", "plugin", "reload-plugins", "reload-skills", "goal", "loop
            # it restores code and conversation. The docs have to be able to say so.
            "rewind"}
 have = {f[:-3] for f in os.listdir(os.path.join(kit, "commands")) if f.endswith(".md")}
+have |= set(os.listdir(os.path.join(kit, "skills")))    # a skill answers to its name as well
 docs = ["README.md", "GUIDE.md"] + ["commands/" + f for f in os.listdir(os.path.join(kit, "commands"))]
 for rel in docs:
     text = open(os.path.join(kit, rel), encoding="utf-8").read()
@@ -2769,7 +2943,7 @@ for i, v in enumerate(vers):
     os.utime(d, (1000000 + i * 1000, 1000000 + i * 1000))
     os.utime(os.path.dirname(d), (1000000 + i * 1000, 1000000 + i * 1000))
 PYCACHE
-for f in skills/brief/SKILL.md commands/brief.md commands/prove.md; do
+for f in skills/brief/SKILL.md commands/prove.md; do
   case "$f" in
     *prove*) SCRIPT="effect-probe.sh"; OTHER="brief-digest.sh"; TAIL='; bash "$P"' ;;
     *)       SCRIPT="brief-digest.sh"; OTHER="effect-probe.sh"; TAIL='' ;;
@@ -2883,9 +3057,9 @@ done
 if [ -n "$CHECK_B" ] && [ -n "$INST_B" ] && [ -n "$UNINST_B" ]; then
   # A project that already owns one of the names the kit claims.
   LABA="$TMP/install-collide"; rm -rf "$LABA"; mkdir -p "$LABA/.claude/commands"
-  printf 'mine\n' > "$LABA/.claude/commands/brief.md"
+  printf 'mine\n' > "$LABA/.claude/commands/prove.md"
   WARN="$(cd "$LABA" && KIT="$KIT" bash -c "$CHECK_B" 2>&1)"
-  printf '%s' "$WARN" | grep -q 'commands/brief.md' \
+  printf '%s' "$WARN" | grep -q 'commands/prove.md' \
     || INST_PROBLEMS="$INST_PROBLEMS,check-does-not-name-the-collision"
 
   # A project with no collision: install, then uninstall, and see what survives either way.
@@ -2960,54 +3134,33 @@ printf '%s' "$DEG_OUT" | grep -qi "python3"   || DEG_PROBLEMS="$DEG_PROBLEMS,doe
                            || bad "the digest degraded silently" "$DEG_PROBLEMS"
 
 # ---------------------------------------------------------------------------
-echo "brief: skill and command agree on the blocks, and on their order"
-# Two files drive the same output: the skill when the intent is recognised, the command file
-# when the slash command is typed. The carrier defect was exactly this shape, an enumeration
-# that fell out of step between skill and command, so the check is generalised here rather
-# than repeated by hand.
+echo "brief: one file, three blocks, and a ceiling on both"
+# Fifty real briefs: 47 longer than the 25 lines they were told to keep, what waits on the reader
+# in line 17, and 14063 characters of instruction behind each. The skill had grown in every one of
+# its ten commits, so the ceiling holds the file as well as the report.
 BLOCK_PROBLEMS="$(python3 - "$KIT" <<'PY'
-import os, re, sys
+import os, sys
 kit = sys.argv[1]
-order = ["\U0001F7E2", "\U0001F7E1", "\U0001F534", "\U0001F4A1", "⚠", "➡"]
-names = ["Progress", "In progress", "Blocked", "Learned", "Open problems", "Next"]
+text = open(os.path.join(kit, "skills/brief/SKILL.md"), encoding="utf-8").read()
+seen = [text.find("**%s**" % n) for n in ("From you", "Next", "Problems")]
 bad = []
-for rel in ("skills/brief/SKILL.md", "commands/brief.md"):
-    text = open(os.path.join(kit, rel), encoding="utf-8").read()
-    seen = [text.find(e) for e in order]
-    if -1 in seen:
-        bad.append("%s-misses-%s" % (os.path.basename(rel), names[seen.index(-1)].replace(" ", "-")))
-        continue
-    if seen != sorted(seen):
-        bad.append("%s-lists-the-blocks-out-of-order" % os.path.basename(rel))
-    for n in names:
-        if n.lower() not in text.lower():
-            bad.append("%s-misses-name-%s" % (os.path.basename(rel), n.replace(" ", "-")))
-    # The rule that a ticket or PR number never stands in for what the change does. Both files
-    # have to carry it, for the same reason the blocks do: whichever one drives the run is the
-    # one that decides. Observed in a real briefing, where four of five finished items were
-    # reported as numbers, so the reader had to leave the report to learn what happened.
-    if "identifier stand in" not in text:
-        bad.append("%s-misses-the-identifier-rule" % os.path.basename(rel))
-    # The next-steps block is a guide to the next stretch of work, and a typed ceiling on it
-    # made the briefing drop what did not fit, silently. Reported from use on 2026-09-08. The
-    # ceiling itself was never paid for: "two to four steps" arrived with the first version of
-    # the skill [git log -S, one commit] and no assertion ever held it, while the block below
-    # it, the questions in step 5, has always had to name what it cut. Both carriers now say
-    # the same thing, and neither may grow a count again.
-    if re.search(r"two to four", text, re.I):
-        bad.append("%s-caps-the-next-steps-by-a-number" % os.path.basename(rel))
-    if "does not fit is counted" not in text:
-        bad.append("%s-lets-the-cut-vanish" % os.path.basename(rel))
-    # The restored block is as old as the last start or compaction, and it can be missing
-    # altogether. Measured 2026-12-22: 68 of 124 real briefs read the file, and one of them
-    # caught a restore the harness had cancelled.
-    if "ledger FILE from disk" not in text or "restored block is in context" not in " ".join(text.split()):
-        bad.append("%s-lets-the-restored-block-stand-for-the-file" % os.path.basename(rel))
+if -1 in seen or seen != sorted(seen):
+    bad.append("the-three-blocks-are-missing-or-out-of-order")
+for label, words in (("no-ceiling-on-the-report", "at most 1200 characters"),
+                     ("an-identifier-may-stand-for-the-change", "identifier stand in"),
+                     ("the-cut-vanishes", "counted and located"),
+                     ("the-restored-block-stands-for-the-file", "ledger FILE from disk")):
+    if words not in " ".join(text.split()):
+        bad.append(label)
+if len(text) > 2500:
+    bad.append("the-skill-grew-to-%d-characters" % len(text))
+if os.path.exists(os.path.join(kit, "commands/brief.md")):
+    bad.append("a-second-carrier-is-back")
 print(",".join(bad) if bad else "OK")
 PY
 )"
-[ "$BLOCK_PROBLEMS" = "OK" ] && ok "both files that drive the briefing carry the same six blocks in the same order" \
-                             || bad "skill and command disagree about the briefing" "$BLOCK_PROBLEMS"
+[ "$BLOCK_PROBLEMS" = "OK" ] && ok "the briefing is one short file: what waits on you, what comes next, what is wrong" \
+                             || bad "the briefing grew again, or lost a block" "$BLOCK_PROBLEMS"
 
 # ---------------------------------------------------------------------------
 echo "ledger: the hook and the skill agree on what makes the model write"
@@ -3254,14 +3407,14 @@ LISTED="$(grep -v '^#' "$KIT/.kit-manifest" 2>/dev/null | awk '{print $2}' | sor
 [ "$DELIVERED" = "$LISTED" ] || INT_PROBLEMS="$INT_PROBLEMS,manifest-does-not-cover-the-delivery"
 [ -n "$(_integrity_says)" ] && INT_PROBLEMS="$INT_PROBLEMS,healthy-install-reports-drift"
 rm -f "$LAB_I/.claude/hooks/prompt-checkpoint.sh"
-printf '\nlocally changed\n' >> "$LAB_I/.claude/commands/brief.md"
+printf '\nlocally changed\n' >> "$LAB_I/.claude/commands/prove.md"
 REPORT="$(_integrity_says)"
 case "$REPORT" in *"hooks/prompt-checkpoint.sh"*) ;; *) INT_PROBLEMS="$INT_PROBLEMS,missing-file-not-reported" ;; esac
-case "$REPORT" in *"commands/brief.md"*) ;; *) INT_PROBLEMS="$INT_PROBLEMS,changed-file-not-reported" ;; esac
+case "$REPORT" in *"commands/prove.md"*) ;; *) INT_PROBLEMS="$INT_PROBLEMS,changed-file-not-reported" ;; esac
 # Adoption is what keeps a deliberate local change from becoming a permanent false alarm.
-printf 'commands/brief.md  # kept on purpose\n' > "$LAB_I/.claude/.kit-adopted"
+printf 'commands/prove.md  # kept on purpose\n' > "$LAB_I/.claude/.kit-adopted"
 REPORT="$(_integrity_says)"
-case "$REPORT" in *"commands/brief.md"*) INT_PROBLEMS="$INT_PROBLEMS,adopted-file-still-reported" ;; esac
+case "$REPORT" in *"commands/prove.md"*) INT_PROBLEMS="$INT_PROBLEMS,adopted-file-still-reported" ;; esac
 case "$REPORT" in *"hooks/prompt-checkpoint.sh"*) ;; *) INT_PROBLEMS="$INT_PROBLEMS,adoption-silences-everything" ;; esac
 INT_PROBLEMS="${INT_PROBLEMS#,}"
 [ -z "$INT_PROBLEMS" ] && INT_PROBLEMS="OK"
@@ -3524,6 +3677,7 @@ _dw() {   # args: <hook to run: cache|local> then zero or more VAR=VALUE -> warn
   _WHICH="$1"; shift
   case "$_WHICH" in
     cache) _SCRIPT="$LAB_DW/cache/hooks/session-start-prime.sh" ;;
+    kits)  _SCRIPT="$LAB_DW/proj/.claude/kits/ck/hooks/session-start-prime.sh" ;;
     *)     _SCRIPT="$LAB_DW/proj/.claude/hooks/session-start-prime.sh" ;;
   esac
   # JUDGED FROM THE LOG LINE, not from the sentence. The first version of these cases matched
@@ -3553,6 +3707,9 @@ mv "$LAB_DW/cfg/settings.json" "$LAB_DW/proj/.claude/settings.json"
 # .claude/settings.json pointing at .claude/hooks, and it is the shape the README teaches.
 # Warning there would fire for the majority of users and teach them to ignore the report.
 [ "$(_dw local)" = silent ] || DW_PROBLEMS="$DW_PROBLEMS,false-alarm-on-a-plain-standalone-install"
+# The same one wiring, pointing at a copy that lies deeper. It was reported at every start.
+mkdir -p "$LAB_DW/proj/.claude/kits/ck"; cp -R "$LAB_DW/proj/.claude/hooks" "$LAB_DW/proj/.claude/kits/ck/"
+[ "$(_dw kits)" = silent ] || DW_PROBLEMS="$DW_PROBLEMS,false-alarm-on-a-copy-deeper-down"
 # A plugin install with no second wiring is the other correct shape.
 rm -f "$LAB_DW/proj/.claude/settings.json"
 [ "$(_dw cache)" = silent ] || DW_PROBLEMS="$DW_PROBLEMS,false-alarm-on-a-plain-plugin-install"
@@ -4551,26 +4708,25 @@ printf '%s' "$PM_CTX" | grep -q "AskUserQuestion" \
 printf '%s' "$PM_CTX" | grep -q 'blocks `NEXT`' \
   || BOU_PROBLEMS="$BOU_PROBLEMS,restore-block-does-not-clamp-it-to-NEXT"
 # THE COMMAND FILES ARE IN THIS LIST BECAUSE THEY WERE MISSING FROM IT, and that cost a
-# release. `/brief` is driven by commands/brief.md, which carries the whole procedure itself
+# release. `/brief` was driven by commands/brief.md then, which carried the whole procedure itself
 # and does not read the skill on the way. The first version of this check asserted the four
 # files the change had touched, so it went green over a `/brief` that could not ask, and a
 # user found it by running the command. The rule is guard the door that is used, not the
 # document that describes it.
 for f in CLAUDE.example.md skills/session-ledger/SKILL.md skills/brief/SKILL.md \
-         skills/checkpoint/SKILL.md commands/brief.md commands/checkpoint.md; do
+         skills/checkpoint/SKILL.md commands/checkpoint.md; do
   grep -q "AskUserQuestion" "$KIT/$f" || BOU_PROBLEMS="$BOU_PROBLEMS,$f-lost-the-rule"
 done
 # And the contradiction has to go, not just be outvoted by a later paragraph: "report only,
 # fix nothing" three lines above a step that asks is an instruction fight the earlier line
 # wins, because it is read first and it is absolute.
-for f in commands/brief.md skills/brief/SKILL.md; do
+for f in skills/brief/SKILL.md; do
   tr '\n' ' ' < "$KIT/$f" | grep -qiE "[Rr]eport only[.,]? +[Ww]rite no file" \
     && BOU_PROBLEMS="$BOU_PROBLEMS,$f-still-says-report-only"
 done
 # brief and checkpoint are the two that build the call themselves, so they are the two that
 # can drop the recommendation. An option list without a reason is a pre-selection.
-for f in skills/brief/SKILL.md skills/checkpoint/SKILL.md commands/brief.md \
-         commands/checkpoint.md; do
+for f in skills/brief/SKILL.md skills/checkpoint/SKILL.md commands/checkpoint.md; do
   tr '\n' ' ' < "$KIT/$f" | grep -qiE "recommendation .{0,80}first option" \
     || BOU_PROBLEMS="$BOU_PROBLEMS,$f-asks-without-recommending"
 done

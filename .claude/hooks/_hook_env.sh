@@ -18,6 +18,7 @@
 #
 # One hook asks to judge a hand as well, by setting _CK_HANDS before it sources this file: the
 # guard over a foreign ledger, which protects a file and has nothing to say to the session.
+_CK_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"    # before anything changes directory
 case "${_CK_HANDS:-}${STDIN_JSON:-}" in
   judge*) ;;
   *'"agent_id"'*)
@@ -214,5 +215,25 @@ _ck_predecessor() {   # arg: the path of this session's own ledger
         printf 'This session has no ledger entries yet. The newest filled ledger beside it is `%s`, last written %s: read it if this work continues that session, and write only to your own.' "$_l" "$_age"
         break
       done
+}
+
+# HOW FULL THE WINDOW IS, and the level at which a checkpoint is asked for. No hook is handed the
+# first [measured 2026-12-23, 2.1.354: neither Stop nor PreCompact], so it is read out of the
+# transcript. Two hooks need both numbers: the one that asks, and the one that holds an automatic
+# compaction back until the checkpoint is written. Empty means unknown, never zero.
+_ck_level() {   # arg: the transcript
+  # -B: the import must not leave its bytecode in the kit, see ask-guard.sh.
+  python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[2])
+import transcript_tail
+print(transcript_tail.context_tokens(sys.argv[1]) or "")' "$1" "$_CK_DIR" 2>/dev/null
+}
+_ck_limit() {
+  case "${SESSION_LEDGER_CHECKPOINT_TRIGGER_TOKENS:-}" in
+    ''|*[!0-9]*) ;; *) printf '%s' "$SESSION_LEDGER_CHECKPOINT_TRIGGER_TOKENS"; return ;;
+  esac
+  case "${SESSION_LEDGER_CHECKPOINT_TRIGGER_PCT:-60}/${SESSION_LEDGER_CONTEXT_TOKENS:-200000}" in
+    *[!0-9/]*|/*|*/|*/0) ;;
+    *) printf '%s' $(( ${SESSION_LEDGER_CONTEXT_TOKENS:-200000} * ${SESSION_LEDGER_CHECKPOINT_TRIGGER_PCT:-60} / 100 )) ;;
+  esac
 }
 :

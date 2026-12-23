@@ -1,5 +1,49 @@
 # Changelog
 
+## 1.9.0 (2026-12-24)
+
+The checkpoint asks for itself, the compaction waits for it, and the session goes on afterwards. All
+of it is off until `SESSION_LEDGER_CHECKPOINT_TRIGGER=on` is set together with the settings in the
+README, section "Automatic checkpoint and compaction".
+
+- **An automatic compaction waits for the checkpoint.** `precompact-guard.sh` refuses it silently
+  until this session has a marker younger than ten minutes over a ledger with something in it, and
+  only between half the threshold and a third above it. Claude Code skips a refused compaction and
+  tries again at the next model call [measured on 2.1.354].
+- **Whatever breaks in that gate lets the compaction through.** It decides in a subshell, and one exit
+  code out of all of them means wait. It also lets go when nobody would ask (`SESSION_LEDGER_LINT=off`),
+  when no marker can be written, when the project opted out with `nothing-to-preserve`, when the
+  ledger is gone, after an error that says the window is full, and 33000 tokens before the end of a
+  window that is declared.
+- **The request for a checkpoint picks its moment.** It waits while an agent, a workflow or a teammate
+  is running, while the answer ends in a question, and in plan mode, for up to an eighth past the
+  threshold. It carries the whole instruction and names the marker, so it needs no skill in the list.
+- **After the compaction the session is told to go on**: catch up, think the next steps through, write
+  them into `NEXT`, say in three lines what comes next, and continue work that was ordered. A message
+  from the user comes before all of it. It opens no dialog.
+- **A marker releases one compaction.** It outlived the one it was written for, and two more went through
+  in the middle of new work because it was still younger than ten minutes. The restore after a
+  compaction removes it now, with the switch on, so a `/compact` you type next needs a new checkpoint as
+  well. And the session is told to write only into the sections of its ledger and to leave the marker
+  alone: it had set it again unasked and had copied the canary into the file [seen 2026-12-23 in the
+  desktop app, 2.1.354].
+- **With the switch on, the size warning rides along with that request** and no longer costs a turn of
+  its own.
+- **`/brief` is one short skill.** At most 1200 characters in three blocks: what is waiting on you,
+  what comes next, what is broken. `commands/brief.md` is gone, `/brief` calls the skill.
+- **A checkpoint you type ends in one line** instead of four.
+- The second wiring check no longer reports a project copy that lies deeper than `.claude/hooks/`.
+- 143 assertions. In the desktop app the whole way was watched three times in one test session with
+  invented material: twice request, checkpoint, compaction and wake-up, 37 and 47 seconds from the
+  request to the next step, and once a turn so long that the compaction came without a checkpoint. In
+  that case the work went on where it stood, and what had been decided since the last checkpoint was
+  in the summary only, not yet in the ledger. Not watched in the app: `/clear` and a fork.
+
+Upgrading: without the switch, the hooks that run by themselves say what they said in 1.8.2. A
+standalone install deletes `.claude/commands/brief.md` by hand, nothing else removes it.
+`ledger-lint.sh` now needs `_hook_env.sh` and `transcript_tail.py` beside it to see how
+full the window is, so copy the whole `hooks/` folder.
+
 ## 1.8.3 (2026-12-23)
 
 A hook wrote into the kit it runs from. CI found it on Linux, right after 1.8.2 went out.

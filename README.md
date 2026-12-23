@@ -5,7 +5,7 @@ by Mats Kaposty
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-blueviolet)](#install-as-a-claude-code-plugin)
 [![Tests](https://img.shields.io/github/actions/workflow/status/kaposty/context-kit/test.yml?label=tests)](https://github.com/kaposty/context-kit/actions/workflows/test.yml)
-[![Verification](https://img.shields.io/badge/verification-137%20assertions-blue)](#verify-then-prove)
+[![Verification](https://img.shields.io/badge/verification-143%20assertions-blue)](#verify-then-prove)
 
 **Ledger · Checkpoint · Guardrail**
 
@@ -23,8 +23,8 @@ or a repository layout.
 > **`/compact` decides WHEN the context shrinks. This kit decides WHAT survives it:** the
 > reasoning is written to disk *before* the summary is taken, the durable stores are brought
 > current in the same pass, and a `/compact` from an unprepared state is refused rather than
-> quietly lossy. An automatic compaction is never refused. It is told what the ledger holds as
-> next, open and decided, and what was never written down is lost there as it always was.
+> quietly lossy. An automatic compaction is told what the ledger holds as next, open and decided.
+> Where you let the kit ask for the checkpoint, it also waits for that checkpoint.
 
 **Contents:** [Requirements](#requirements) · [Install](#install-as-a-claude-code-plugin) · [Verify, then prove](#verify-then-prove) · [Coming back](#coming-back-after-the-agent-worked-without-you) · [What you experience](#what-you-actually-experience) · [Limits](#what-it-does-not-do) · [Read next](#read-next) · [License](#license)
 
@@ -78,9 +78,9 @@ back to a plain cut, marks itself `INCOMPLETE` instead of printing the canary, a
 session-start block becomes visible text instead of a suppressed result. So the "you see
 almost nothing" promise below holds with `python3` present. No Windows support outside WSL.
 
-Measured on macOS with the bash 3.2 it still ships, 137 of 137 green. 1.8.0 was
+Measured on macOS with the bash 3.2 it still ships, 143 of 143 green. 1.8.0 was
 also measured on Ubuntu 24.04 with bash 5.2 and Python 3.12 on arm64. 1.8.2 failed three assertions
-on Ubuntu, all from the defect 1.8.3 repairs; 1.8.3 itself has not been measured there yet. Both matter for a real reason: `stat -f %m` is mtime on BSD and mount point on GNU, and
+on Ubuntu, all from the defect 1.8.3 repairs, and 1.8.3 was green on both. CI runs both on every push. Both matter for a real reason: `stat -f %m` is mtime on BSD and mount point on GNU, and
 that difference shipped a silent defect once.
 
 ## Install (as a Claude Code plugin)
@@ -393,12 +393,12 @@ taking that path in the first place.
 Two different questions, and most tools only answer the first.
 
 ```bash
-bash tests/run.sh    # 137 assertions over the renderer, the hooks and the tools
+bash tests/run.sh    # 143 assertions over the renderer, the hooks and the tools
 ```
 
 That proves the **mechanics**: the parts behave, the budget holds, the canary is never
 printed over a damaged restore. Run it against the commit before the release shaping and many
-go red, so the net can actually fail. One of the 137 is aimed at the suite itself: a checker
+go red, so the net can actually fail. One of the 143 is aimed at the suite itself: a checker
 that dies must go red, not silently green, which is how a broken check once passed while
 measuring nothing.
 
@@ -430,32 +430,16 @@ The built in displays answer *what is configured*: `/status` shows the active se
 sources, `/permissions` the resolved rules, `/context` what is loaded. None of them answers
 *what happened*, which is the only question you have after leaving an agent to work.
 
-`/brief` answers it. The window is everything since your last `/brief`, taken from the
-transcript itself, so there is no marker file and no clock to drift; pass `24h`, `90m`, `3d`
-or a date to override it. It reads the transcript, git and the hook log for facts, then the
-ledger and the project state file for the reasons, and writes six short blocks:
+`/brief` answers it, in at most 1200 characters and three blocks: **From you**, what only you can
+settle; **Next**, at most five steps, the one that saves the others work first; **Problems**, what
+is broken or unsaved now. A block with nothing in it does not appear. It reads the ledger, the part
+of the plan that is next, git and what still runs. With `24h`, `90m`, `3d` or a date it also reads
+the transcript of that stretch and tells you what happened.
 
-| | Block | Holds |
-|---|---|---|
-| 🟢 | Progress | finished and backed by evidence |
-| 🟡 | In progress | still running, or started and left half done |
-| 🔴 | Blocked | waiting on you or on something outside |
-| 💡 | Learned | knowledge that outlives the task |
-| ⚠️ | Open problems | failures, findings, unsaved reasoning |
-| ➡️ | Next | recommended steps, cheapest useful order first |
-
-A block with nothing in it does not appear, so the shape of the report is itself the signal:
-a calm day is two blocks, a bad one is six. Every line is tagged `[measured]` or `[read]`, so
-a failing command and an impression never share a voice.
-
-Two things it will not do. **It writes no file**, not even a marker: a briefing is
-re-derivable, and a stored one only goes stale. **It changes nothing on disk**, it names the
-next steps and stops. It does one thing beyond reporting, at the very end: whatever is
-blocked on **you**, and only you, goes into a single `AskUserQuestion` call, at most four,
-each with a recommended option first and the reason for it. A blocker that waits on the
-outside is a fact for the report, not a question. What does not fit into the call is named
-in the report as not asked, so a cut is visible instead of looking like a short list. It is the mirror image of the checkpoint, which writes for the model so
-reasoning survives a compaction; this one writes for you, once, and dies when you have read it.
+**It writes no file and changes nothing on disk.** What waits on you goes into a single
+`AskUserQuestion` call, at most four, each with a recommended option first and its reason. It is the
+mirror image of the checkpoint, which writes for the model so reasoning survives a compaction; this
+one writes for you, once, and dies when you have read it.
 
 ## What you actually experience
 
@@ -488,6 +472,55 @@ over the percentage. `"SESSION_LEDGER_CHECKPOINT_TRIGGER_KB": "off"` switches th
 off by itself. A level that stays high asks again after 90000 further tokens
 (`SESSION_LEDGER_CHECKPOINT_STEP_TOKENS`) and after a compaction, never because a checkpoint
 ran. Each session keeps its own record.
+
+### Automatic checkpoint and compaction
+
+Off unless you switch it on. Then nobody has to type anything: at the threshold the session is asked
+for a checkpoint, as soon as no agent is running and no question is open. The compaction waits for
+the marker the checkpoint leaves and runs right after it. The restore hook then hands the ledger back
+and tells the session to think its next steps through and go on. If you write in the meantime, you
+come first: no marker, no compaction, and the request comes back later. A `/compact` you type
+is judged as it always was.
+
+You make these settings, a plugin cannot ship them. For a window of a million, asking at 550000:
+
+```json
+{
+  "autoCompactEnabled": true,
+  "autoCompactWindow": 583000,
+  "idleCompaction": false,
+  "precomputeCompactionEnabled": false,
+  "env": {
+    "SESSION_LEDGER_CHECKPOINT_TRIGGER": "on",
+    "SESSION_LEDGER_CHECKPOINT_TRIGGER_TOKENS": "550000",
+    "SESSION_LEDGER_CHECKPOINT_STEP_TOKENS": "30000",
+    "SESSION_LEDGER_CHECKPOINT_TRIGGER_KB": "off",
+    "SESSION_LEDGER_CONTEXT_TOKENS": "1000000"
+  }
+}
+```
+
+**The numbers belong together**, and nothing can check them for you:
+
+- **`autoCompactWindow` is the threshold plus 33000**, because Claude Code compacts that far below it
+  [measured on 2.1.354]. Higher, and the finished checkpoint waits while the window fills on. Lower,
+  and the compaction is held back before anybody asked for the checkpoint.
+- **The threshold plus a third is the safety net**, here 733000. If no checkpoint has come by then,
+  the compaction runs without one. The net has to lie inside the window your model really has, so
+  declare that window in `SESSION_LEDGER_CONTEXT_TOKENS`: the net then never lies closer than 33000 to
+  its end. A model with 200000 needs a threshold of about 120000.
+- **The step is how much later it asks again** when you came in between. It has to fit
+  between the threshold and the net, better several times. The default of 90000 fits twice here
+  and not at all at a threshold of 120000.
+- **The other two keys keep a second trigger out.** With idle compaction on, 45 of 48 automatic
+  compactions in one real session came after an hour of rest, at 202000 tokens and up, long before
+  any checkpoint.
+
+The gate only ever holds back an automatic compaction, only while this session has no marker younger
+than ten minutes, and only below the net. A marker lets one compaction through: with the switch on it is
+removed afterwards, so the next one, typed or automatic, needs a checkpoint of its own. Whatever it cannot read or run lets the compaction through.
+Settings are read when a session starts, and the session has to be allowed to write under `.claude/`
+without asking, or the pass stops at a permission prompt.
 
 ## What it does not do
 

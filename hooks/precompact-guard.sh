@@ -24,9 +24,8 @@
 # Design choices:
 #   - FAIL-OPEN. A bug in this hook must never trap the user in a window they cannot
 #     compact. Any error path (no stat, unreadable marker, weird stdin) -> exit 0.
-#   - ONLY A MANUAL ONE IS EVER REFUSED. This guard exists to make a deliberate /compact
-#     deliberate. An automatic compaction is always let through: nobody is there to run the
-#     checkpoint, and refusing one that answers a full window fails the request instead.
+#   - AN AUTOMATIC ONE IS HELD BACK ONLY WHERE THE STOP HOOK ASKS FOR THE CHECKPOINT, and only
+#     well below the hard limit: refusing one that answers a full window fails the request.
 #   - IDLE-AWARE. The axis is not wall-clock but "did work happen since the checkpoint".
 #     If the ledger has not been written since the marker, /compact passes regardless of
 #     age (prepare at night, compact in the morning). The time window only applies once
@@ -115,6 +114,47 @@ sys.stdout.buffer.write(("\n".join(out) + "\n").encode("utf-8"))
 PY
 }
 
+# AN AUTOMATIC ONE WAITS FOR THE CHECKPOINT, where the Stop hook asks for one. Until this session
+# wrote its marker, Claude Code is told to skip it, and the conversation goes on [documentation:
+# hooks reference, "PreCompact", read 2026-12-23; measured on 2.1.354]. Ten minutes, because the
+# model call right after the marker is the one that compacts. Nothing is stored, so a crash leaves
+# nothing behind.
+#
+# IT RUNS IN A SUBSHELL AND ONLY EXIT 42 MEANS WAIT. A missing helper, a number the shell cannot
+# read, a file that is gone: none of them is 42, so every accident lets the compaction through.
+#
+# ONLY BETWEEN HALF THE THRESHOLD AND A THIRD ABOVE IT. Higher up is the safety net, and it has to
+# leave room for a checkpoint that starts late: one took 82210 tokens. Lower down the window is
+# smaller than the threshold assumes, and holding on there ran a session into "Prompt is too long"
+# [measured 2026-12-23: a model with 200000, a threshold of 550000]. After that error there is no
+# reading, and everything passes. And where the size of the window is declared, never past the
+# point 33000 below it, where Claude Code compacts when nobody moved it: a third above a high
+# threshold can lie beyond the end of the window.
+_must_wait() {
+  # No id or no place for a marker: no checkpoint could ever be signed off here. And with the
+  # Stop hook switched off nobody would ever ask for one.
+  [ -n "$SID" ] && [ -w .claude ] && [ "${SESSION_LEDGER_LINT:-on}" != "off" ] || exit 0
+  command -v _ck_limit >/dev/null 2>&1 || exit 0
+  _ck_readonly "$LEDGER" && exit 0
+  _own=".claude/.checkpoint-ready.$SID"
+  grep -qis 'nothing-to-preserve' "$MARKER_SHARED" "$_own" && exit 0
+  if [ -n "$(find "$_own" -mmin -10)" ]; then
+    # A marker over an empty ledger does not count, here as little as for a typed /compact. A
+    # ledger that is not there or cannot be read is an accident and not an empty one.
+    [ -e "$LEDGER" ] || exit 0
+    [ ! -s "$LEDGER" ] || { python3 "$RENDER" "$LEDGER" 4000 >/dev/null; [ $? -eq 3 ] || exit 0; }
+  fi
+  _limit="$(_ck_limit)"; _level="$(_ck_level "$(_ck_field transcript_path)")"
+  [ -n "$_limit" ] && [ -n "$_level" ] || exit 0
+  _net=$(( _limit + _limit / 3 ))
+  _window="${SESSION_LEDGER_CONTEXT_TOKENS:-}"
+  [ -n "${SESSION_LEDGER_CHECKPOINT_TRIGGER_TOKENS:-}" ] || _window="${_window:-200000}"
+  [ -z "$_window" ] || [ $(( _window - 33000 )) -ge "$_net" ] || _net=$(( _window - 33000 ))
+  printf '%s' "$_level"
+  [ "$_level" -ge $(( _limit / 2 )) ] && [ "$_level" -lt "$_net" ] && exit 42
+  exit 0
+}
+
 # Every way through ends here. Fail-open: anything unexpected -> allow.
 _allow() { _log "allow ($1)"; _steer; exit 0; }
 
@@ -147,6 +187,10 @@ fi
 TRIGGER="$(printf '%s' "$STDIN_JSON" \
   | sed -n 's/.*"trigger"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -1)"
 if [ -n "$TRIGGER" ] && [ "$TRIGGER" != "manual" ]; then
+  if [ "${SESSION_LEDGER_CHECKPOINT_TRIGGER:-off}" = "on" ]; then
+    LEVEL="$(_must_wait 2>/dev/null)"
+    [ $? -eq 42 ] && { _log "wait (trigger=$TRIGGER at $LEVEL tokens, no checkpoint yet)"; exit 2; }
+  fi
   _allow "trigger=$TRIGGER, not manual"
 fi
 

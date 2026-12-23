@@ -53,10 +53,6 @@ Nothing may be stale. Work the phases in order, each one is a quality gate:
    when nothing is blocked on them. An answer goes into the ledger, then touch the
    marker again. **If a hook asked for this pass and not the user, ask nothing:** write it
    into `OPEN`, beginning with `QUESTION:` and your recommendation, and go on.
-9. If a hook asked for this pass: at most one line, then go on with the work under way.
-   Otherwise give a short, explicit hand-off: what was persisted (ledger / project state / memory /
-   N decisions), the "what is next" line verbatim, any bloat warning, then exactly:
-   **"Checkpoint saved. Safe to run /compact now."**
-
-Then, after a pass the user asked for, STOP. Do NOT compact yourself (it is not technically possible anyway). The user then
-types `/compact`, and the PreCompact guardrail lets it through because the marker is fresh.
+9. If a hook asked for this pass: no text at all, go on with the work under way. Otherwise at most one line
+   in the user's language, up to 200 characters: what was saved, or what could not be, and the
+   `NEXT` line.

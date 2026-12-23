@@ -1,53 +1,23 @@
 ---
 name: checkpoint
 description: |
-  Prepare for context compaction by hand, with care, before you run /compact.
-  A deliberate, model-driven pass that brings ALL durable context up to date so
-  nothing is left stale anywhere: flushes the Session Ledger, syncs the plan file,
-  carries what outlives the task into the project state file, graduates
-  cross-project lessons into the memory store, reconciles project knowledge docs, refreshes the current situation (a /update-style "where we are, what's
-  next"), guards against context bloat, and only then gives a green light to
-  compact. It never compacts by itself. It exists because
-  automatic compaction gives the model no turn to prepare, so quality
-  preparation has to be a deliberate step. Complements the Session
-  Ledger; does not replace it.
+  Bring ALL durable context up to date before a compaction, so nothing is left stale: flush the
+  session ledger, sync the plan, carry what outlives the task into the project state and what
+  outlives the project into memory, correct knowledge docs, name the next step, then write the
+  marker that lets the compaction through.
   TRIGGERS: "/checkpoint", "checkpoint", "prepare compact", "prepare for compaction",
   "before the compact", "save the context", "compact vorbereiten", "kontext sichern",
-  and the same intent in any other language. Fire it right before every manual
-  /compact. Two other things can ask for it: the UserPromptSubmit hook
-  prompt-checkpoint.sh recognises those same phrases and keeps working after a
-  compaction has dropped this description, and the Stop hook can ask by name once
-  enough work has piled up, which is opt-in and ships off.
+  and the same intent in any other language.
   Project-agnostic: no assumptions about language, stack, or repository layout.
 ---
 
 # Checkpoint: prepare for compaction, deliberately
 
-A compaction nobody prepared flattens the reasoning into a summary that keeps roughly
-what happened and loses why. This skill is the answer: **fire this checkpoint by hand
-whenever the window is getting full, right before you run `/compact` yourself.**
-
-The whole point is that a prepared pass HAS a turn. So unlike a hook, it can actually
-think: read the session, decide what matters, write it down well, and hand you a clean
-state to compact from. Quality preparation is only possible when something fires it.
-
-This does two things a raw `/compact` cannot: it makes the durable context **complete
-and current** before the summary is taken, and it keeps the **red thread** (where we
-are, what is next) explicit on disk so nothing depends on the summary being good.
-
-## What it is not
-
-- It does **not** run `/compact`. It prepares; you compact. The last line it prints is
-  the go-signal, then you type `/compact`.
-- It is **fired by hand**, by you, before every manual `/compact`. The `Stop` hook can fire
-  it once enough work has piled up, but that is opt-in and ships off, because a pass that
-  starts on its own interrupts work nobody asked to interrupt. Where it is switched on, the
-  phases are the same with one difference: an auto-fired pass is housekeeping nobody asked
-  for, so it reports **one sentence** (it ran, `/compact` is due) instead of the four-line
-  hand-off below.
-- It does **not** replace the Session Ledger. The ledger is the always-on discipline;
-  this is the periodic deep pass that brings the ledger (and everything else) fully
-  up to date before a compaction.
+A compaction nobody prepared keeps roughly what happened and loses why. This pass has a turn, so
+it can read the session, decide what matters and write it down. It does not compact: the marker
+it leaves lets the compaction through, by itself where `SESSION_LEDGER_CHECKPOINT_TRIGGER=on`
+and automatic compaction are switched on, otherwise when the user types `/compact`. It does not
+replace the session ledger, it brings the ledger and everything beside it up to date.
 
 ## Before you start: can this session write at all
 
@@ -82,7 +52,8 @@ to capture here is a decision the compaction will erase.
 Write everything from the sweep into `.claude/session-ledger.md`, in its sections
 (`TASK`, `NEXT`, `OPEN`, `DECIDED`, `VERIFIED`, `DROPPED`, `PLAN`). Resolve items **in place**:
 an answered `OPEN` becomes a `DECIDED` or `VERIFIED` and leaves `OPEN`. The ledger is a
-working set, not a log. Keep it thin: no bulk data, no re-derivable status.
+working set, not a log. Keep it thin: no bulk data, no re-derivable status, and under 5200
+characters (`wc -m`), because past about 6000 the restore is cut.
 
 ### 3. Sync the plan, and keep it cheap to read
 If a plan file exists (the ledger's `PLAN` pointer), bring it current: mark done
@@ -128,7 +99,8 @@ mechanical state here (branch, open work, test state) rather than carrying it.
 **One exception, and it matters: write the "what is next" line into the ledger's `NEXT`
 section.** It is a judgement, not a lookup, and after a compaction it is the very first
 thing anyone needs. Spoken only in the hand-off, it dies with the summary; written to
-`NEXT`, it comes back with the restore. Keep it to one line and keep it current.
+`NEXT`, it comes back with the restore. The first line is the next action, startable as it
+stands; at most four more may follow it.
 
 ### 5. Guard against bloat
 Before compacting, catch context that must **not** survive:
@@ -261,39 +233,12 @@ blocked on them. Where the tool does not exist, the same questions are the last 
 the reply, numbered. An answer goes into the ledger, and then touch the marker
 again, so the pass covers it.
 
-**After a pass a hook asked for, the hand-off is at most one line**, and none at all is fine:
-the user asked for nothing and has nothing to do, the compaction runs by itself or when they
-want it. Then carry on with the work that was under way.
+**After a pass a hook asked for, no text at all.** Where the window compacts by itself, that
+happens the moment the marker is there. Where it does not, go on with the work under way.
 
-After a pass the user asked for, finish with a hand-off of **at most four lines**:
-- one line on what was persisted (ledger updated, plan synced, N decisions / M verified
-  captured),
-- the "what is next" line, so it survives verbatim,
-- any bloat warning from phase 5,
-- then: **"Checkpoint saved. Safe to run /compact now."**
-
-This is a hard ceiling, not a style preference. Everything the checkpoint touched is on
-disk and readable; repeating it in prose makes the user read the bookkeeping instead of
-benefiting from it. So: no inventory of what was moved where, no per-section character
-counts, no explanation of which entries were collapsed and why, no note that the size
-limit was involved. The checkpoint is the one moment where a few lines are earned,
-because the user asked for it. Everything around it stays silent.
-
-Then stop. The user runs `/compact`. Getting the flushed reasoning back afterwards leans on
-the ledger FILE plus a re-read line in the instruction file: the `compact`-matcher reinject
-hook fires only late (best-effort) and there is no reliable PostCompact restore, so the
-durable carrier is the file on disk. The restore output carries a canary line; if a later
-turn is missing this reasoning and the canary is absent, read `.claude/session-ledger.md`.
-
-## Relationship to the guardrail
-
-The harness shows a compact affordance as the window fills (around 50%), your cue to run
-this skill then `/compact`. The `PreCompact` guardrail (`precompact-guard.sh`) holds that
-order: it blocks `/compact` when no checkpoint has run, and also when a marker sits over
-a ledger that is still an empty skeleton, so a checkpoint that captured nothing does not
-buy a green light. It cannot see whether this pass wrote down everything worth keeping,
-that part is on this skill. **You fire the checkpoint, it prepares and marks; the
-guardrail refuses the compaction until something is actually there.**
+**After a pass the user asked for, at most one line** in their language, up to 200 characters:
+what was saved, or what could not be, and the `NEXT` line. No inventory, no counts, no advice.
+Everything this pass touched is on disk and readable.
 
 ## Quality bars (what "maximal sauber" means here)
 
@@ -303,11 +248,3 @@ guardrail refuses the compaction until something is actually there.**
 - The ledger stays thin and re-derivable status stays out. Preparation is curation, not
   hoarding.
 - The red thread is a single clear "next action", not a wall of state.
-
-## Why manual, and why now
-
-A hook cannot do this: it has no model turn and cannot judge what matters. Neither can a
-compaction that nobody prepared, because by then there is no turn left. Only a fired pass
-can read the session and curate it. So: **make firing this checkpoint the habit before
-every compaction.** The context system carries the state; this pass makes sure the state
-is worth carrying.

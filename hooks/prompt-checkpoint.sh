@@ -89,9 +89,7 @@ msg = (
     "improvise a shorter version: read %s and follow it. A compaction drops skill "
     "descriptions from context while leaving the files on disk, so a missing skill here "
     "means it was dropped, not that it is absent.\n\n"
-    "Finish with the hand-off the skill specifies, at most four lines, ending exactly with "
-    "\"Checkpoint saved. Safe to run /compact now.\" Do not run /compact yourself; you "
-    "cannot, and the user does it next."
+    "Finish with the one line the skill specifies, in the language of the user."
 ) % skill
 if os.environ.get("MARKER_LINE"):
     msg += "\n\n" + os.environ["MARKER_LINE"]

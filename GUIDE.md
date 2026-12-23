@@ -122,8 +122,8 @@ not lean on them: they aim the summary, they do not guarantee what survives.
 **Measured, not assumed (2026-07-23 to 07-26, real sessions):**
 
 - The reasoning survived a real compaction and a "prompt too long" crash. Nothing lost.
-- `SessionStart` with matcher `compact` fires on a manual `/compact`, but a few minutes late,
-  so it can lose the race with your next message. Best-effort, kept.
+- `SessionStart` with matcher `compact` fires after a manual and an automatic compaction, about a
+  second later [measured 2026-12-23: 65 of 65, at most ten seconds].
 - The silent injection was verified in the session transcript on disk: the `SessionStart`
   entry carries `content: ""` and a separate `hook_additional_context` entry carries 2664
   characters including the canary. Before the change: 2200 characters shown to the user.
@@ -164,7 +164,7 @@ Session runs ──  THE MODEL writes to .claude/session-ledger.md on the five e
    ▼
 Return path, three nets, one carrier:
    the FILE on disk + the re-read line in CLAUDE.md   <- reliable
-   SessionStart compact -> reinject                   <- fires late, best-effort
+   SessionStart compact -> reinject                   <- about a second later
    SessionStart startup -> prime                      <- next session, crash restart
 ```
 
@@ -317,7 +317,7 @@ write and refuses the old one. No session can do this for itself, which is the p
 **Do I have to invoke the skill?** No. Hooks plus the model handle the normal case. Invoke
 `session-ledger` explicitly only to inspect, repair, or hand over.
 
-**How do I know it works here?** `bash tests/run.sh` proves the mechanics, 137 assertions, and
+**How do I know it works here?** `bash tests/run.sh` proves the mechanics, 143 assertions, and
 against the state before the release commit many of them go red, so the net can actually fail. Then run
 one real `/compact` and confirm the reasoning comes back. A design that is right in principle
 and unwired in practice preserves nothing.
@@ -329,11 +329,10 @@ and unwired in practice preserves nothing.
 | `skills/checkpoint/SKILL.md` | Skill | you (or the Stop hook, if opted in) | eight phases, from sweeping the session to writing the marker |
 | `skills/session-ledger/SKILL.md` | Skill | explicit | the full ledger protocol, plus inspect and repair |
 | `commands/checkpoint.md` | Command | `/checkpoint` | one-keystroke entry to the skill |
-| `skills/brief/SKILL.md` | Skill | you, never on its own | the briefing: six blocks, reports only, writes nothing |
-| `commands/brief.md` | Command | `/brief` | one-keystroke entry, takes an optional window |
+| `skills/brief/SKILL.md` | Skill | `/brief`, never on its own | the briefing: three blocks, 1200 characters, writes nothing |
 | `hooks/session-start-prime.sh` | Hook | `startup`, `clear` | protocol plus restore, suppressed |
 | `hooks/session-start-reinject.sh` | Hook | `compact`, `resume` | restore, suppressed, best-effort |
-| `hooks/precompact-guard.sh` | Hook | `PreCompact` manual, auto | the only visible mechanism, and the only one that refuses a compaction; an automatic one it only informs |
+| `hooks/precompact-guard.sh` | Hook | `PreCompact` manual, auto | the only visible mechanism, and the only one that refuses a compaction. An automatic one it tells what is open, and holds it back until the checkpoint is written only where `SESSION_LEDGER_CHECKPOINT_TRIGGER=on` |
 | `hooks/ledger-lint.sh` | Hook | `Stop` | size check, silent; plus the opt-in checkpoint nudge |
 | `hooks/foreign-ledger-guard.sh` | Hook | `PreToolUse` | with `SESSION_LEDGER_FOREIGN=readonly`: refuses a write to a ledger another session signed. Without the switch it does nothing |
 | `hooks/foreign_ledger_guard.py` | Python | called by that guard | decides whether a tool call writes to the ledger, or its text cannot rule it out |
@@ -350,7 +349,7 @@ and unwired in practice preserves nothing.
 | `context-manifest.example.yaml` | Config | read by the checkpoint | names this project's durable stores |
 | `tools/brief-digest.sh` | Tool | called by the briefing | facts from transcript, git and hook log, inside a character budget |
 | `tools/effect-probe.sh` | Tool | manual | plants a fact only the ledger could carry, then checks whether it survived a real compaction |
-| `tests/run.sh` | Tests | manual, CI | 137 assertions, no framework |
+| `tests/run.sh` | Tests | manual, CI | 143 assertions, no framework |
 
 ## 9. Why the renderer is its own file
 
@@ -372,8 +371,8 @@ Worse than having no kit at all.
 
 - **The promise covers the compaction you trigger.** Every measurement behind this kit was
   taken against `/compact`: the restore hook fired on 27 of 30 manual boundaries, median
-  1.7 s. Whether `SessionStart` with matcher `compact` fires at all on an *automatic*
-  compaction is not measured here; the hooks reference says it does (read 2026-12-22). Compact at a break in your work and this is moot. If you
+  1.7 s. After an *automatic* compaction it fires as well, about a second later (see
+  "Measured, not assumed"). Compact at a break in your work and this is moot. If you
   let the window fill instead, the hook path may not run, and you fall back to the re-read
   line in your `CLAUDE.md`: the ledger file is still on disk, and the missing canary is what
   sends the model to it. Degraded, not lost.

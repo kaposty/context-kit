@@ -11,11 +11,10 @@
 # protecting the session: the sections that carry the point (VERIFIED, DROPPED) are the
 # ones pushed past the cut. Prose in a skill file did not prevent it. A check does.
 #
-# It warns, it does not block work, and the user never sees it. Exit 2 used to be the way
-# to reach the model, but it surfaces as a hook error notice, so routine housekeeping was
-# announced to the reader as a failure. A Stop hook can do better: a JSON result with
-# `hookSpecificOutput.additionalContext` is delivered to the model as a system reminder,
-# the turn ends normally, and nothing is rendered in the transcript. Exit code stays 0.
+# It warns, it does not block work, and it is not free: a JSON result with
+# `hookSpecificOutput.additionalContext` reaches the model as a system reminder and makes it take
+# another turn over the whole window [documentation: hooks reference, read 2026-12-23; 227 of 227
+# in the field]. Exit 2 would surface as a hook error on top, so the exit code stays 0.
 # To make sure this can never turn into a loop, it fires at most once per cooldown window
 # (default 180 min) and never twice for the same ledger content.
 #
@@ -80,7 +79,7 @@ set -uo pipefail
 # The carrier path, see session-start-prime.sh for why this is a variable.
 LEDGER="${SESSION_LEDGER_FILE:-.claude/session-ledger.md}"
 STATE=".claude/.ledger-lint-state"
-MARKER=".claude/.checkpoint-ready"
+MARKER=".claude/.checkpoint-ready"; _OWN_MARKER="$MARKER"
 TSTATE=".claude/.checkpoint-trigger-state"
 MAX_LINES="${SESSION_LEDGER_MAX_LINES:-150}"
 MAX_CHARS="${SESSION_LEDGER_MAX_CHARS:-5200}"   # 5200 + 15% = 5980 <= 6000, see header
@@ -122,7 +121,7 @@ fi
 # other falls back to the shared files, which is what every session did before 1.8.1.
 case "${_SID:-}" in
   ''|*[!a-zA-Z0-9._-]*) : ;;
-  *) TSTATE="$TSTATE.$_SID"
+  *) TSTATE="$TSTATE.$_SID"; _OWN_MARKER="$MARKER.$_SID"
      [ -e "$MARKER.$_SID" ] && MARKER="$MARKER.$_SID" ;;
 esac
 
@@ -296,61 +295,9 @@ _checkpoint_due() {
   if [ -n "$LIMIT" ]; then
     CTX_TOKENS=""
     if command -v python3 >/dev/null 2>&1; then
-      # NO NEW HARD DEPENDENCY, and the fallback has to be honest rather than quiet: the KB
-      # axis above needs nothing but wc, so it keeps working, and this axis says in the log
-      # that it stepped aside. A presence check on PATH is not enough, because a python3 that
-      # exists and fails returns nothing and would look exactly like an empty window.
-      #
-      # TAIL FIRST, and only as much of it as it takes. Reading a whole transcript on every
-      # Stop is a per-turn cost that grows with the session, and the usage block is normally
-      # within the last few lines. Normally is not always: a transcript routinely ends on a
-      # large tool result, so the window grows until the block is found or the file is spent.
-      # The repeated keys inside the usage block (iterations[]) are why this parses JSON
-      # instead of grepping: a text scan for the last input_tokens lands in there.
-      CTX_TOKENS="$(python3 -c 'import json, os, sys
-path = sys.argv[1]
-try:
-    size = os.path.getsize(path)
-except OSError:
-    raise SystemExit(0)
-window = 262144
-while True:
-    start = max(0, size - window)
-    with open(path, "rb") as handle:
-        handle.seek(start)
-        lines = handle.read().split(b"\n")
-    if start:
-        del lines[0]            # a partial first line cannot be parsed, and is never the last
-    total = None
-    for raw in reversed(lines):
-        raw = raw.strip()
-        if not raw.startswith(b"{"):
-            continue
-        try:
-            row = json.loads(raw.decode("utf-8", "replace"))
-        except ValueError:
-            continue
-        if not isinstance(row, dict) or row.get("type") != "assistant":
-            continue
-        message = row.get("message")
-        use = message.get("usage") if isinstance(message, dict) else None
-        if not isinstance(use, dict):
-            continue
-        total = 0
-        for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"):
-            value = use.get(key)
-            if isinstance(value, int):
-                total += value
-        if not total:
-            total = None        # an API error carries a block of zeros, not an empty window
-            continue
-        break
-    if total is not None:
-        print(total)
-        raise SystemExit(0)
-    if start == 0 or window > 16777216:
-        raise SystemExit(0)
-    window *= 4' "$TRANSCRIPT" 2>/dev/null)"
+      # A presence check on PATH is not enough: a python3 that exists and fails returns nothing,
+      # which would look exactly like an empty window. So the log says when this axis stood aside.
+      CTX_TOKENS="$(_ck_level "$TRANSCRIPT" 2>/dev/null)"
     fi
     case "${CTX_TOKENS:-}" in
       ''|*[!0-9]*)
@@ -367,7 +314,17 @@ while True:
       fi
       if [ "$CTX_TOKENS" -ge "$LIMIT" ] \
          && { [ -z "$PCT_FIRED" ] || [ "$CTX_TOKENS" -ge $(( PCT_FIRED + STEP )) ]; }; then
-        if _tstate_write "$CTX_TOKENS"; then
+        # A POINT OF REST: no agent still at work, whose result would miss the ledger, no question
+        # at the end of the answer, whose reply needs this window, and no plan mode, where nothing
+        # can be written. Waited for up to an eighth past the threshold. Shells do not count, one
+        # of them may run for hours.
+        if [ "$CTX_TOKENS" -lt $(( LIMIT + LIMIT / 8 )) ] && printf '%s' "$STDIN_JSON" | python3 -I -c 'import json, sys
+d = json.load(sys.stdin)
+sys.exit(not (any(t.get("type") in ("subagent", "workflow", "teammate") for t in d.get("background_tasks") or [])
+              or d.get("permission_mode") == "plan"
+              or (d.get("last_assistant_message") or "").rstrip(" \n*_)`").endswith("?")))' 2>/dev/null; then
+          _log "checkpoint waits for an agent, an answer or the end of plan mode (context ${CTX_TOKENS})"
+        elif _tstate_write "$CTX_TOKENS"; then
           _log "checkpoint-nudge (context ${CTX_TOKENS} tokens >= ${LIMIT})"
           if [ -n "$TOK_LIMIT" ]; then
             _say "A checkpoint is overdue: context at ${CTX_TOKENS} tokens on the last model turn, the threshold is ${TOK_LIMIT}."
@@ -386,13 +343,20 @@ while True:
   # and the remedy is the same pass either way, so the finding is per axis and the instruction
   # is written once. Two copies of it would also be two copies to keep in step.
   [ -n "$CP_DUE" ] || return 0
-  _say "Run the \`checkpoint\` skill now, as part of this turn, without narrating it: sweep"
-  _say "what happened, flush the ledger, bring the durable stores current IN PLACE (correct"
-  _say "or delete what this session made false, never append a second copy), then write the"
-  _say "marker. This request comes from a hook, not from the user, and nobody may be there: ask nothing."
-  _say "What only the user can settle goes into OPEN, with your recommendation. Tell the user"
-  _say "at most one line about it, then go on with the work that was under way."
-  [ -n "${_CK_MARKER:-}" ] && _say "$_CK_MARKER"
+  # SELF-CONTAINED, and not the name of a skill: a session may not have it in its list, its text is
+  # attached again after every compaction, and reading it is a model call over a full window.
+  _say "This checkpoint is asked for by a hook, not from the user, and nobody may be there: ask nothing."
+  _say "The moment the marker is there the window is compacted, so this is your last look at all of it."
+  _say "1. Bring \`$LEDGER\` current, in place, under ${MAX_CHARS} characters: decisions with what they"
+  _say "   beat, facts with the command that proved them, dropped paths with the reason. Delete what is settled."
+  _say "2. Think the next steps through now: which one makes another cheaper or unnecessary, what can go"
+  _say "   wrong, what can only the user settle? At most five, in order, under NEXT. Questions go into"
+  _say "   OPEN as \`QUESTION:\`, with your recommendation."
+  _say "3. Correct the plan, the project state and memory where this session made them false or incomplete:"
+  _say "   edit, never append."
+  _say "4. Last call of all, alone: \`touch '${PWD}/${_OWN_MARKER}'\`. What comes after it is lost."
+  _say "No text to the user. If the user writes meanwhile, somebody is there: answer, leave the marker alone and"
+  _say "end the turn, this request comes back. If nothing happens after the marker, go on with the work."
   _say ""
 }
 _checkpoint_due
@@ -532,13 +496,13 @@ else
   _say ""
 fi
 }
-_lint
+# WHERE THE CHECKPOINT ASKS FOR ITSELF, this finding rides along with that request and never comes
+# alone: whatever a Stop hook says costs another turn over the whole window, and 47 of 48 such
+# turns ended in a visible answer [measured 2026-12-23]. The pass rewrites the ledger anyway.
+if [ "${SESSION_LEDGER_CHECKPOINT_TRIGGER:-off}" != "on" ] || [ -n "${CP_DUE:-}" ]; then _lint; fi
 
 # ---------------------------------------------------------------------------
-# One delivery for both checks. A Stop hook's stdout is never shown to the user, and
-# `additionalContext` reaches the model as a system reminder without ending up in the
-# transcript, so exit code 0 with JSON is both silent and effective. `suppressOutput` is
-# belt and braces for the plain-text fallback path below.
+# One delivery for both checks, because every delivery costs a turn, see the header.
 [ -n "${MESSAGE//[[:space:]]/}" ] || exit 0
 if command -v python3 >/dev/null 2>&1 \
    && printf '%s' "$MESSAGE" | python3 -c 'import json,sys

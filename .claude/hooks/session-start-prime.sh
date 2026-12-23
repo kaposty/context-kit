@@ -406,7 +406,7 @@ fi
 # and a false alarm there would fire for most users and teach them to ignore the report.
 if [ "${SESSION_LEDGER_DOUBLE_WIRE_CHECK:-on}" != "off" ] && [ ! -f ".claude-plugin/plugin.json" ]; then
   case "${_SELF_DIR:-}" in
-    "$PWD/.claude/hooks"|"${_CK_CONF:-}.claude/hooks"|"")   # one wiring, and it is this one
+    "$PWD/.claude/"*|"${_CK_CONF:-}.claude/hooks"|"")   # one wiring, and it is this one
       _log "double-wiring check not applicable (this hook is the project copy)" ;;
     *)
       _DOUBLE=""; _DCOUNT=0

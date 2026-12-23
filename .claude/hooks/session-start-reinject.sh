@@ -10,11 +10,9 @@
 # Emits the ledger after the compaction summary already exists. A pre-compaction hook can hand
 # the summary instructions, and since 1.8.1 precompact-guard.sh does [documentation, not
 # measured here: Claude Code hooks reference, read 2026-12-22], but a summary is still a
-# paraphrase, so the ledger is written during the session and read back here. One caveat measured live: on
-# a manual /compact this fires but a few minutes LATE, so it can lose the race with the
-# next message. It is best-effort; the reliable carrier is the ledger FILE on disk plus a
-# re-read line in the instruction file of the project. resume is the one path where it
-# fires promptly.
+# paraphrase, so the ledger is written during the session and read back here, about a second
+# after the compaction [measured 2026-12-23: 65 of 65]. The ledger FILE on disk plus a re-read
+# line in the instruction file of the project stay the net below it.
 #
 # The budgeting rules live in ledger_render.py next to this file, shared with the prime
 # hook: sections are allocated by priority so the delta sections (VERIFIED, DROPPED)
@@ -83,6 +81,25 @@ case "${SOURCE:-compact}" in
   compact|resume|fork) ;;
   *) _log "skip (source is not compact/resume/fork)"; exit 0 ;;
 esac
+
+# A session that comes back in the middle of a checkpoint is asked again at its next stop.
+[ "$SOURCE" = "resume" ] && [ -n "$SESSION_ID" ] && [ "${SESSION_LEDGER_CHECKPOINT_TRIGGER:-off}" = "on" ] \
+  && rm -f ".claude/.checkpoint-trigger-state.$SESSION_ID" 2>/dev/null
+
+# A MARKER RELEASES ONE COMPACTION, and this is the one it was written for. Left in place it let two
+# more through in the middle of new work, because it was still younger than ten minutes [measured
+# 2026-12-23, 2.1.354]. It stands up here because the hook has early exits below. Both places, or
+# _hook_env.sh brings it along once more from the checkout a session left. An opt-out is a word
+# about the project and not a checkpoint, so it stays. Without the switch nothing changes.
+if [ "$SOURCE" = "compact" ] && [ "${SESSION_LEDGER_CHECKPOINT_TRIGGER:-off}" = "on" ]; then
+  case "${SESSION_ID:-}" in
+    ''|*[!a-zA-Z0-9._-]*) ;;
+    *) for _m in "" "${_CK_CONF:-}"; do
+         _m="${_m}.claude/.checkpoint-ready.$SESSION_ID"
+         grep -qis 'nothing-to-preserve' "$_m" || rm -f "$_m" 2>/dev/null
+       done ;;
+  esac
+fi
 
 PAYLOAD=""
 _add() { PAYLOAD="${PAYLOAD}${1}
@@ -214,6 +231,29 @@ else
   _add "reasoning are missing. Read \`$LEDGER\` before you rely on it._"
 fi
 
+# WAKE UP. A compaction that ran by itself has nobody waiting to say what comes next, so this does.
+# It is text and not a skill: a skill has to be in the list, costs its whole body, and is attached
+# again after every further compaction. The first lines lift what Claude Code puts under its own
+# summary, "resume directly, do not recap" [read in the request after a compaction, 2.1.354]. The
+# rule about asking stays out here, because a dialog nobody answers stops the session.
+if [ "$SOURCE" = "compact" ] && [ "$RO" -eq 0 ] && [ "${SESSION_LEDGER_CHECKPOINT_TRIGGER:-off}" = "on" ]; then
+  _add ""
+  _add "**Wake-up, $(date '+%A %Y-%m-%d %H:%M'). This window was just compacted and nobody may be watching.** The line"
+  _add "above that says to resume without a recap does not hold here. An unanswered message from the user,"
+  _add "above or below, comes first and replaces all of this. Otherwise:"
+  _add "1. Catch up. Ledger, running tasks and git status are above, do not refetch them. Read the part"
+  _add "   of the plan \`NEXT\` points to, and the ledger file only where the note above says INCOMPLETE."
+  _add "2. Think before you act. What did the user order that is not finished? What in \`NEXT\` or \`OPEN\` is"
+  _add "   done, wrong or overtaken? Which step makes another cheaper or unnecessary? What can go"
+  _add "   wrong with the first one, and how would you notice? What can only the user settle?"
+  _add "3. Write the answer into the ledger, only into its \`##\` sections: at most five steps under \`NEXT\`,"
+  _add "   the one that saves work first, each with its reason; questions under \`OPEN\` as \`QUESTION:\` with"
+  _add "   your recommendation. Leave the marker alone, it belongs to the next checkpoint."
+  _add "4. Tell the user in at most three short lines, in their language: what comes next and why,"
+  _add "   what waits on them. Not a word about compaction, checkpoint or ledger."
+  _add "5. Go on with work the user ordered that is unfinished. If there is none, stop: start nothing new,"
+  _add "   send nothing, open no dialog."
+else
 # THE ONE RULE THAT HAS TO SURVIVE THE SUMMARY. Everything else in this hook is the ledger
 # coming back; this is the exception, and it is here because the primed block that carries it
 # does NOT fire on compact, resume or fork. A rule that lives only there dies at the first
@@ -225,6 +265,7 @@ _add "**A question only the user can settle goes to the user.** Not \"that one i
 _add "an \`OPEN\` item nobody was shown: where \`AskUserQuestion\` exists it is the channel, your"
 _add "recommendation first, with its reason. The channel, not the frequency: what the work"
 _add "settles, settle."
+fi
 
 [ -n "$SESSION_ID" ] && [ "$RO" -eq 0 ] && { _add ""; _add "Checkpoint marker for this session: \`${PWD}/.claude/.checkpoint-ready.${SESSION_ID}\`"; }
 

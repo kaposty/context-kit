@@ -1,7 +1,8 @@
 """transcript_tail.py: the last turns of a transcript, read from the end of the file.
 
-Imported by ask-guard.sh and write-gate-probe.sh. Both need the last one or two turns and used
-to read and parse the whole session for them, at the end of every turn. Measured on a session
+Imported by ask-guard.sh and write-gate-probe.sh, and through _hook_env.sh by ledger-lint.sh and
+precompact-guard.sh. The first two need the last one or two turns and used to read and parse the
+whole session for them, at the end of every turn. Measured on a session
 of 387 MB: up to 4.4 seconds and 1.4 GB per hook, with 13891 Stop hooks cancelled.
 """
 import json
@@ -59,3 +60,29 @@ def last_turns(path, is_prompt, count, limit=LIMIT):
                 break
     records.reverse()
     return records
+
+
+FULL = ("prompt is too long", "context limit reached", "exceed context limit")
+
+
+def context_tokens(path, limit=LIMIT):
+    """How full the window was on the last model turn, 0 if the transcript does not say.
+
+    The last usage block on an assistant line. A block of zeros is an API error, not an empty
+    window. Parsed and not grepped, because the keys repeat inside iterations[]. One error does
+    end the reading: at a full window no checkpoint can run any more, and whoever holds a
+    compaction back on a level has to let go. Three texts, all read in the binary of 2.1.354."""
+    newest = last_turns(path, lambda rec: rec.get("type") == "assistant", 1, limit)
+    if newest and newest[0].get("isApiErrorMessage"):
+        said = str(newest[0].get("message")).lower()
+        if any(text in said for text in FULL):
+            return 0
+    def filled(rec):
+        message = rec.get("message")
+        use = message.get("usage") if isinstance(message, dict) else None
+        if rec.get("type") != "assistant" or not isinstance(use, dict):
+            return 0
+        return sum(v for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+                   for v in (use.get(k),) if isinstance(v, int))
+    records = last_turns(path, filled, 1, limit)
+    return filled(records[0]) if records else 0
