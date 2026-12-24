@@ -1381,6 +1381,11 @@ for rel, split in (("skills/checkpoint/SKILL.md", r"(?m)^### (?=\d+\. )"),
         bad.append(rel + ":asks-even-when-the-hook-called")
     if "at most one line" not in " ".join(text.split()):
         bad.append(rel + ":a-pass-nobody-asked-for-reports-in-full")
+    # 1.9.0 cut the hand-off down to that line and lost the one thing the user waits for: a user
+    # had to ask whether the compaction can run [seen 2026-12-24]. Both answers have to be there.
+    flat = " ".join(text.split())
+    if not ("line of its own" in flat and "`/compact` can run now" in flat and "not ready" in flat):
+        bad.append(rel + ":does-not-say-whether-compact-can-run")
 print(",".join(bad) if bad else "OK")
 PY
 )"

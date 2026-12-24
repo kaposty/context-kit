@@ -55,4 +55,5 @@ Nothing may be stale. Work the phases in order, each one is a quality gate:
    into `OPEN`, beginning with `QUESTION:` and your recommendation, and go on.
 9. If a hook asked for this pass: no text at all, go on with the work under way. Otherwise at most one line
    in the user's language, up to 200 characters: what was saved, or what could not be, and the
-   `NEXT` line.
+   `NEXT` line. Then, on a line of its own and in bold, whether `/compact` can run now: yes only when the
+   marker is written, otherwise that it is not ready and what is missing.

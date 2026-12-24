@@ -238,6 +238,9 @@ happens the moment the marker is there. Where it does not, go on with the work u
 
 **After a pass the user asked for, at most one line** in their language, up to 200 characters:
 what was saved, or what could not be, and the `NEXT` line. No inventory, no counts, no advice.
+**Then, on a line of its own and in bold, whether `/compact` can run now**, because that is what
+they are waiting for. Say that it can only when the marker of phase 7 is written. Otherwise say
+that it is not ready, and what is missing.
 Everything this pass touched is on disk and readable.
 
 ## Quality bars (what "maximal sauber" means here)

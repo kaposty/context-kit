@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.1 (2026-12-24)
+
+- **A checkpoint you type says again whether `/compact` can run.** 1.9.0 cut the hand-off to one line and
+  dropped that with it, so a user had to ask. It now stands on a line of its own below the summary, and it
+  says so when it is not ready and what is missing. A checkpoint a hook asked for still says nothing.
+
 ## 1.9.0 (2026-12-24)
 
 The checkpoint asks for itself, the compaction waits for it, and the session goes on afterwards. All
